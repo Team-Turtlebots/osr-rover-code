@@ -19,3 +19,6 @@ __pycache__/
 # Claude Code: personal settings and temporary worktrees
 .claude/settings.local.json
 .claude/worktrees/
+
+# Worktrees for upstream PR branches
+/.worktree/

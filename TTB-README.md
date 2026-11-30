@@ -682,6 +682,23 @@ You're in a plain Ubuntu window, not inside the container. Run the `rocker` comm
 
 ---
 
+## Sending a change to NASA (upstream pull requests)
+
+Sometimes we fix or improve something that every OSR builder could use. We send those
+changes to NASA's repo (`nasa-jpl/osr-rover-code`) as a pull request (PR). Claude Code
+does this with the `upstream-pr` skill (`.claude/skills/upstream-pr/SKILL.md`):
+
+1. It makes a separate copy of the code from NASA's latest version, in the `.worktree/`
+   folder. Our own `master` branch is never mixed into it.
+2. It makes only the general-purpose change. Team-only files, such as this guide and Marpy's
+   `osr_biodiversity`, stay out.
+3. It squashes the work into one commit, shows you a summary and the full changes, and
+   pushes the branch to our fork.
+4. **It stops so our coach can review.** It opens the PR only after you say the coach
+   approved, and Claude Code asks for permission again before that step.
+
+---
+
 ## Want to learn more?
 
 - [Main README](README.md): an overview of the rover code.

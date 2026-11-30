@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ROS 2 (Python 3) code for the JPL Open Source Rover (a six-wheel rocker-bogie with four steerable corners). It runs on a Raspberry Pi on the real rover and also in a Gazebo Classic simulation. This repo is Team TurtleBots' fork of `nasa-jpl/osr-rover-code`. `.github/workflows/sync_upstream.yaml` merges upstream `master` into `master` every day and fails on conflicts, so keep changes to upstream files small and easy to merge. `TTB-README.md` is the team's beginner guide in three parts: set up a Windows PC (WSL, git), work on the rover's Pi over SSH (pull, build, startup service), and run the simulation (Docker, rocker). `TTB-Camera.md` covers the Pi 5's OV5647 CSI camera.
 
+**PRs to upstream (nasa-jpl) always follow the `upstream-pr` skill** (`.claude/skills/upstream-pr/SKILL.md`). In short: work in a worktree in `.worktree/` (gitignored) cut from `upstream/master`, use origin `master` only as a reference, squash, push the branch to origin (never merge it into origin `master`), and stop for the coach's review before running `gh pr create`. `.claude/settings.json` makes `gh pr create` always ask for permission.
+
 The team's project is **Marpy**, a modular rover for biodiversity research, built for FIRST LEGO League (FLL). The team members are students, so explain plainly and keep code beginner-readable. The biodiversity features live in the team's own package `ROS/osr_biodiversity` (see its `CLAUDE.md` and `README.md`), not in the upstream packages.
 
 ## Build, run, test
