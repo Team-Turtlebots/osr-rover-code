@@ -110,3 +110,12 @@ def test_status(tmp_path):
     client, _ = make_client(tmp_path, identifier=None)
     s = client.get('/api/status').get_json()
     assert s == {'plantnet_ready': False, 'pending': 0, 'camera_ok': True}
+
+
+def test_delete_observation(tmp_path):
+    client, store = make_client(tmp_path)
+    obs_id = client.post('/api/identify').get_json()['observation']['id']
+    r = client.post('/api/delete', data={'id': obs_id})
+    assert r.status_code == 200
+    assert store.recent() == []
+    assert client.post('/api/delete', data={'id': obs_id}).status_code == 404

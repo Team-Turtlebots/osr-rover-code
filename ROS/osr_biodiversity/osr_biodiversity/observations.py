@@ -7,6 +7,8 @@ row in a single observations.csv:
         observations.csv
         2026-12-05/img_00001.jpg
         2026-12-05/img_00002.jpg
+        deleted/                      deleted photos and deleted_observations.csv,
+                                      so a deletion can be undone by hand
 
 This module has no ROS imports, so it can be unit-tested without ROS.
 """
@@ -44,6 +46,8 @@ class ObservationStore:
     def __init__(self, data_dir, clock=datetime.now):
         self.data_dir = os.path.realpath(os.path.expanduser(data_dir))
         self.csv_path = os.path.join(self.data_dir, 'observations.csv')
+        self.deleted_dir = os.path.join(self.data_dir, 'deleted')
+        self.deleted_csv_path = os.path.join(self.deleted_dir, 'deleted_observations.csv')
         self._clock = clock
         self._lock = threading.Lock()
         os.makedirs(self.data_dir, exist_ok=True)
@@ -57,7 +61,9 @@ class ObservationStore:
         with self._lock:
             now = self._clock()
             rows = self._read_rows()
-            obs_id = max((int(r['id']) for r in rows), default=0) + 1
+            # Count deleted rows too, so a deleted observation's number is never reused.
+            all_ids = [int(r['id']) for r in rows + self._read_deleted_rows()]
+            obs_id = max(all_ids, default=0) + 1
             day = now.strftime('%Y-%m-%d')
             rel_path = f'{day}/img_{obs_id:05d}.jpg'
             abs_path = os.path.join(self.data_dir, rel_path)
@@ -113,6 +119,34 @@ class ObservationStore:
             notes='',
         )
 
+    def delete(self, obs_id):
+        """Remove one observation from observations.csv.
+
+        Nothing is destroyed: the photo moves to deleted/<same path> and the row is
+        added to deleted/deleted_observations.csv. Returns the deleted row."""
+        with self._lock:
+            rows = self._read_rows()
+            matches = [r for r in rows if r['id'] == str(obs_id)]
+            if not matches:
+                raise KeyError(f'no observation with id {obs_id}')
+            row = matches[0]
+
+            if row['photo']:
+                try:
+                    src = self.photo_path(row['photo'])
+                except ValueError:
+                    src = None
+                if src and os.path.exists(src):
+                    dst = os.path.join(self.deleted_dir, row['photo'])
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    os.replace(src, dst)
+
+            deleted = self._read_deleted_rows() + [row]
+            os.makedirs(self.deleted_dir, exist_ok=True)
+            self._write_csv(self.deleted_csv_path, deleted)
+            self._write_rows([r for r in rows if r is not row])
+            return dict(row)
+
     def get(self, obs_id):
         with self._lock:
             for row in self._read_rows():
@@ -144,7 +178,15 @@ class ObservationStore:
     # ---- CSV helpers (call with the lock held) ---------------------------
 
     def _read_rows(self):
-        with open(self.csv_path, newline='', encoding='utf-8') as f:
+        return self._read_csv(self.csv_path)
+
+    def _read_deleted_rows(self):
+        if not os.path.exists(self.deleted_csv_path):
+            return []
+        return self._read_csv(self.deleted_csv_path)
+
+    def _read_csv(self, path):
+        with open(path, newline='', encoding='utf-8') as f:
             rows = list(csv.DictReader(f))
         for row in rows:
             for field in FIELDS:          # tolerate CSVs from older versions
@@ -152,10 +194,13 @@ class ObservationStore:
         return rows
 
     def _write_rows(self, rows):
+        self._write_csv(self.csv_path, rows)
+
+    def _write_csv(self, path, rows):
         # write to a temp file, then rename, so a crash never leaves half a CSV
-        fd, tmp_path = tempfile.mkstemp(dir=self.data_dir, suffix='.csv.tmp')
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.csv.tmp')
         with os.fdopen(fd, 'w', newline='', encoding='utf-8') as f:
             writer = csv.DictWriter(f, fieldnames=FIELDS, extrasaction='ignore')
             writer.writeheader()
             writer.writerows(rows)
-        os.replace(tmp_path, self.csv_path)
+        os.replace(tmp_path, path)

@@ -140,6 +140,18 @@ def create_app(get_jpeg, store, identifier=None, get_status=None,
         return jsonify(retried=len(pending), identified=identified,
                        still_pending=still_pending, message=message)
 
+    @app.post('/api/delete')
+    def delete_observation():
+        obs_id = request.form.get('id', '')
+        try:
+            row = store.delete(obs_id)
+        except KeyError:
+            return jsonify(error=f'Observation #{obs_id} was not found. '
+                                 'It may already be deleted.'), 404
+        return jsonify(deleted=row['id'],
+                       message=f"Deleted observation #{row['id']}. The photo was moved "
+                               "to the rover's deleted folder, in case you need it back.")
+
     @app.get('/api/observations')
     def observations():
         try:
@@ -219,7 +231,8 @@ button:focus-visible, .button:focus-visible { outline:3px solid var(--accent); o
 .score { font-variant-numeric: tabular-nums; font-weight:600; white-space:nowrap; }
 .row { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
 ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
-li { display:grid; grid-template-columns: 64px 1fr; gap:10px; align-items:center; }
+li { display:grid; grid-template-columns: 64px 1fr auto; gap:10px; align-items:center; }
+.delete { font-size:14px; padding:7px 11px; color:var(--err); border-color:var(--line); }
 li img { width:64px; height:64px; object-fit:cover; border-radius:8px; background:var(--line); }
 .pill { font-size:12px; border-radius:999px; padding:2px 8px; border:1px solid var(--line); }
 .pill.pending { color:var(--warn); border-color:var(--warn); }
@@ -300,7 +313,11 @@ function showResult(j) {
     <div class="row"><h2>Observation #${esc(o.id)}</h2><span class="pill ${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span></div>
     <img class="result-photo" src="/photos/${esc(o.photo)}" alt="Photo for observation ${esc(o.id)}">
     ${matches || '<span class="muted">' + esc(j.message) + '</span>'}
-    <a class="button" href="/photos/${esc(o.photo)}" download="marpy_${esc(o.id)}.jpg">Save photo to phone</a>`;
+    <div class="actions">
+      <a class="button" href="/photos/${esc(o.photo)}" download="marpy_${esc(o.id)}.jpg">Save photo to phone</a>
+      <button type="button" class="delete" data-delete="${esc(o.id)}">Delete</button>
+    </div>`;
+  box.dataset.id = o.id;
   box.hidden = false;
   say(j.message, o.status === 'pending' ? 'warn' : 'muted');
 }
@@ -331,16 +348,35 @@ $('retry').addEventListener('click', async () => {
   finally { $('retry').disabled = false; loadRecent(); loadStatus(); }
 });
 
+// One listener handles every Delete button, including ones added later.
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-delete]'); if (!btn) return;
+  const id = btn.dataset.delete;
+  if (!confirm('Delete observation #' + id + '? It will disappear from the list and the CSV.')) return;
+  btn.disabled = true;
+  const fd = new FormData(); fd.append('id', id);
+  try {
+    const j = await post('/api/delete', fd);
+    say(j.message);
+    if ($('result').dataset.id === id) $('result').hidden = true;
+  } catch (err) { say(err.message, 'err'); btn.disabled = false; }
+  finally { loadRecent(); loadStatus(); }
+});
+
 async function loadRecent() {
   try {
     const j = await (await fetch('/api/observations?limit=15')).json();
-    if (!j.observations.length) return;
+    if (!j.observations.length) {
+      $('recent').innerHTML = '<li class="muted" style="display:block">No observations yet. Point the camera at a plant and tap Identify.</li>';
+      return;
+    }
     $('recent').innerHTML = j.observations.map(o => `
       <li><a href="/photos/${esc(o.photo)}"><img src="/photos/${esc(o.photo)}" alt="Observation ${esc(o.id)}" loading="lazy"></a>
       <div><div class="row"><span class="sci">${esc(o.scientific_name || 'Not identified yet')}</span>
       <span class="score">${pct(o.score)}</span></div>
       <div class="muted">${esc(o.common_name)}${o.common_name ? ' · ' : ''}#${esc(o.id)} · ${esc(o.source)} · ${esc(o.time.replace('T', ' '))}
-      <span class="pill ${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span></div></div></li>`).join('');
+      <span class="pill ${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span></div></div>
+      <button type="button" class="delete" data-delete="${esc(o.id)}" aria-label="Delete observation ${esc(o.id)}">Delete</button></li>`).join('');
   } catch (e) { /* keep the old list */ }
 }
 

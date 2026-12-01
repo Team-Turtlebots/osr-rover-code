@@ -65,3 +65,27 @@ def test_update_rejects_unknown_fields(store):
     row = store.add_photo(b'x', source='rover')
     with pytest.raises(KeyError):
         store.update(row['id'], favourite_color='green')
+
+
+def test_delete_moves_photo_and_row_to_deleted_folder(store):
+    first = store.add_photo(b'one', source='rover')
+    second = store.add_photo(b'two', source='rover')
+    store.delete(first['id'])
+    assert [r['id'] for r in store.recent()] == [second['id']]
+    deleted_photo = store.data_dir + '/deleted/' + first['photo']
+    with open(deleted_photo, 'rb') as f:
+        assert f.read() == b'one'
+    with open(store.deleted_csv_path) as f:
+        assert '2026-12-05/img_00001.jpg' in f.read()
+
+
+def test_deleted_ids_are_never_reused(store):
+    store.add_photo(b'x', source='rover')
+    last = store.add_photo(b'y', source='rover')
+    store.delete(last['id'])
+    assert store.add_photo(b'z', source='rover')['id'] == '3'
+
+
+def test_delete_unknown_id_raises(store):
+    with pytest.raises(KeyError):
+        store.delete('99')
