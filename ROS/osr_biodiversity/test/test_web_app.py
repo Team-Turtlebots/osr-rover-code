@@ -7,6 +7,7 @@ pytest.importorskip('flask')
 
 from osr_biodiversity.observations import ObservationStore  # noqa: E402
 from osr_biodiversity.plantnet import PlantNetError  # noqa: E402
+from osr_biodiversity.settings import Settings  # noqa: E402
 from osr_biodiversity.web_app import create_app  # noqa: E402
 
 MATCH = [{'scientific_name': 'Acer rubrum', 'common_name': 'Red maple',
@@ -24,7 +25,7 @@ class FakeCamera:
 def make_client(tmp_path, camera=None, identifier=None):
     store = ObservationStore(tmp_path, clock=lambda: datetime(2026, 12, 5, 10, 0, 0))
     app = create_app(camera or FakeCamera(), store, identifier=identifier,
-                     get_status=lambda: {'camera_ok': True},
+                     get_status=lambda: {'camera_ok': True}, settings=Settings(tmp_path),
                      normalize_upload=lambda data: data)
     return app.test_client(), store
 
@@ -109,7 +110,7 @@ def test_observations_photo_and_csv_routes(tmp_path):
 def test_status(tmp_path):
     client, _ = make_client(tmp_path, identifier=None)
     s = client.get('/api/status').get_json()
-    assert s == {'plantnet_ready': False, 'pending': 0, 'camera_ok': True}
+    assert s == {'plantnet_ready': False, 'pending': 0, 'rotation': 0, 'camera_ok': True}
 
 
 def test_delete_observation(tmp_path):
@@ -119,3 +120,12 @@ def test_delete_observation(tmp_path):
     assert r.status_code == 200
     assert store.recent() == []
     assert client.post('/api/delete', data={'id': obs_id}).status_code == 404
+
+
+def test_rotate_button_turns_90_each_time_and_wraps(tmp_path):
+    client, _ = make_client(tmp_path)
+    assert client.get('/api/status').get_json()['rotation'] == 0
+    angles = [client.post('/api/rotate').get_json()['rotation'] for _ in range(4)]
+    assert angles == [90, 180, 270, 0]
+    assert client.post('/api/rotate', data={'rotation': '180'}).get_json()['rotation'] == 180
+    assert client.post('/api/rotate', data={'rotation': '45'}).status_code == 400

@@ -112,6 +112,7 @@ hotspot, and the hotspot provides the internet.
 
 | Control | What it does |
 |---|---|
+| **Rotate ↻** | Turns the camera picture 90° clockwise per tap, for a camera mounted sideways or upside down. Applies to the live view and saved photos, and is remembered after a restart |
 | Plant part chips | Tell Pl@ntNet what's in the photo (leaf, flower, fruit, bark). "Not sure" sends `auto`. |
 | **Identify from rover** | Saves the current full-resolution camera frame and identifies it |
 | **Use phone photo** | Opens the phone camera; the photo is saved on the rover and identified |
@@ -129,6 +130,7 @@ OV5647 has fixed focus, so plants very close to it can look soft.)
 ```
 ~/bio_data/
 ├── observations.csv
+├── settings.json                # page settings (camera rotation)
 ├── 2026-12-05/img_00001.jpg ...
 └── deleted/                     # deleted photos + deleted_observations.csv
 ```

@@ -34,7 +34,7 @@ def default_normalize_upload(data, max_side=2048, quality=90):
     return buf.tobytes()
 
 
-def create_app(get_jpeg, store, identifier=None, get_status=None,
+def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
                stream_width=640, stream_fps=10.0, stream_quality=70,
                normalize_upload=default_normalize_upload):
     """
@@ -46,6 +46,9 @@ def create_app(get_jpeg, store, identifier=None, get_status=None,
         Raises plantnet.PlantNetError on failure.
     get_status() -> dict
         Extra status fields (camera frame age, ...) for /api/status.
+    settings
+        a settings.Settings (camera rotation); get_jpeg applies the rotation.
+        None hides the Rotate button.
     """
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
@@ -152,6 +155,19 @@ def create_app(get_jpeg, store, identifier=None, get_status=None,
                        message=f"Deleted observation #{row['id']}. The photo was moved "
                                "to the rover's deleted folder, in case you need it back.")
 
+    @app.post('/api/rotate')
+    def rotate():
+        if settings is None:
+            return jsonify(error='Rotating is not available.'), 404
+        try:
+            # 'rotation' sets an angle; without it, turn another 90 degrees
+            wanted = request.form.get('rotation')
+            degrees = int(wanted) if wanted is not None else settings.rotation + 90
+            degrees = settings.set_rotation(degrees)
+        except ValueError:
+            return jsonify(error='Rotation must be 0, 90, 180 or 270 degrees.'), 400
+        return jsonify(rotation=degrees, message=f'Camera picture turned to {degrees}°.')
+
     @app.get('/api/observations')
     def observations():
         try:
@@ -163,7 +179,8 @@ def create_app(get_jpeg, store, identifier=None, get_status=None,
     @app.get('/api/status')
     def status():
         info = {'plantnet_ready': identifier is not None,
-                'pending': len(store.pending())}
+                'pending': len(store.pending()),
+                'rotation': settings.rotation if settings else None}
         if get_status:
             info.update(get_status())
         return jsonify(info)
@@ -250,7 +267,10 @@ li img { width:64px; height:64px; object-fit:cover; border-radius:8px; backgroun
 
   <section class="card">
     <img id="live" src="/stream" alt="Live view from the rover camera">
-    <span id="liveNote" class="muted"></span>
+    <div class="row">
+      <span id="liveNote" class="muted"></span>
+      <button type="button" id="rotate" hidden>Rotate ↻ <span id="rotation">0°</span></button>
+    </div>
   </section>
 
   <section class="card">
@@ -341,6 +361,13 @@ $('upload').addEventListener('change', () => {
   $('upload').value = '';
 });
 
+$('rotate').addEventListener('click', async () => {
+  $('rotate').disabled = true;
+  try { const j = await post('/api/rotate', new FormData()); $('rotation').textContent = j.rotation + '°'; }
+  catch (e) { say(e.message, 'err'); }
+  finally { $('rotate').disabled = false; }
+});
+
 $('retry').addEventListener('click', async () => {
   $('retry').disabled = true; say('Retrying waiting photos…');
   try { const j = await post('/api/retry', new FormData()); say(j.message, j.still_pending ? 'warn' : 'muted'); }
@@ -387,6 +414,7 @@ async function loadStatus() {
     parts.push(s.camera_ok ? 'Camera live' : 'No camera image');
     parts.push(s.plantnet_ready ? 'Pl@ntNet ready' : 'No Pl@ntNet key');
     if (s.pending) parts.push(s.pending + ' waiting');
+    if (s.rotation != null) { $('rotate').hidden = false; $('rotation').textContent = s.rotation + '°'; }
     $('status').textContent = parts.join(' · ');
   } catch (e) { $('status').textContent = 'Rover not reachable'; }
 }

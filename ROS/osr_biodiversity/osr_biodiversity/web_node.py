@@ -23,9 +23,10 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
-from .image_utils import ros_image_to_bgr
+from .image_utils import ros_image_to_bgr, rotate_bgr
 from .observations import ObservationStore
 from .plantnet import identify, load_api_key
+from .settings import Settings
 from .web_app import create_app
 
 STALE_AFTER_S = 3.0
@@ -55,6 +56,7 @@ class BiodiversityWebNode(Node):
         self.create_subscription(Image, self.image_topic, self._on_image, qos_profile_sensor_data)
 
         self.store = ObservationStore(data_dir)
+        self.settings = Settings(self.store.data_dir)
         api_key = load_api_key(key_file)
         if api_key:
             identifier = lambda jpeg, organ: identify(jpeg, organ, api_key, lang=lang, project=project)
@@ -65,7 +67,8 @@ class BiodiversityWebNode(Node):
                 'and can be identified later with "Retry waiting".')
 
         app = create_app(self.latest_jpeg, self.store, identifier=identifier,
-                         get_status=self.status, stream_width=stream_width,
+                         get_status=self.status, settings=self.settings,
+                         stream_width=stream_width,
                          stream_fps=stream_fps)
         self._server = threading.Thread(
             target=app.run,
@@ -99,6 +102,7 @@ class BiodiversityWebNode(Node):
         if max_width and w > max_width:
             frame = cv2.resize(frame, (max_width, round(h * max_width / w)),
                                interpolation=cv2.INTER_AREA)
+        frame = rotate_bgr(frame, self.settings.rotation)
         ok, buf = cv2.imencode('.jpg', frame,
                                [cv2.IMWRITE_JPEG_QUALITY, int(quality or self.jpeg_quality)])
         return buf.tobytes() if ok else None

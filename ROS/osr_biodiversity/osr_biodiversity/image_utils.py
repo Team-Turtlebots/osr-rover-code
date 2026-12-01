@@ -34,3 +34,14 @@ def ros_image_to_bgr(encoding, height, width, step, data):
     else:
         raise ValueError(f'unsupported image encoding: {encoding}')
     return np.ascontiguousarray(img)
+
+
+def rotate_bgr(img, degrees):
+    """Turn an image clockwise by 0, 90, 180 or 270 degrees."""
+    if degrees % 90:
+        raise ValueError(f'can only rotate by multiples of 90 degrees, not {degrees}')
+    turns = (degrees // 90) % 4
+    if turns == 0:
+        return img
+    # np.rot90 turns counterclockwise, so turn the other way; copy so OpenCV can use it
+    return np.ascontiguousarray(np.rot90(img, k=-turns))

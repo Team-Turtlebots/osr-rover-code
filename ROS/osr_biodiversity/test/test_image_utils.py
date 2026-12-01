@@ -31,3 +31,16 @@ def test_unsupported_encoding_raises():
 def test_short_data_raises():
     with pytest.raises(ValueError):
         ros_image_to_bgr('rgb8', 2, 2, 6, bytes(6))
+
+
+def test_rotate_clockwise():
+    from osr_biodiversity.image_utils import rotate_bgr
+    img = np.zeros((2, 3, 3), np.uint8)
+    img[0, 0] = 255                       # top-left pixel
+    turned = rotate_bgr(img, 90)
+    assert turned.shape == (3, 2, 3)
+    assert turned[0, 1, 0] == 255         # top-left moves to top-right
+    assert turned.flags['C_CONTIGUOUS']
+    assert rotate_bgr(img, 180)[1, 2, 0] == 255
+    assert rotate_bgr(img, 270)[2, 0, 0] == 255
+    assert rotate_bgr(img, 0) is img

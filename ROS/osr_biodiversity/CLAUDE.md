@@ -44,6 +44,7 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
                                                                ├─ web_app.py      routes + phone page (HTML/JS inline)
                                                                ├─ plantnet.py     Pl@ntNet API client
                                                                ├─ observations.py photos + observations.csv
+                                                               ├─ settings.py     settings.json (camera rotation)
                                                                └─ image_utils.py  sensor_msgs/Image → BGR numpy
 ```
 
@@ -52,7 +53,7 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
   the driving nodes: **an exception in this launch file stops the driving too**. Camera problems
   must return a `LogInfo` warning and skip the camera, never raise. Every source is remapped to
   `image_topic` (default `/camera/image_raw`), so swapping cameras never touches the web node.
-- `observations.py`, `plantnet.py`, `image_utils.py`, `web_app.py` have **no ROS imports** and
+- `observations.py`, `plantnet.py`, `image_utils.py`, `settings.py`, `web_app.py` have **no ROS imports** and
   are unit-tested. Keep it that way: put ROS glue only in `web_node.py`.
 - `web_app.create_app()` takes callables (`get_jpeg`, `identifier`, `get_status`,
   `normalize_upload`) so tests use fakes. Add new features the same way.
