@@ -1,10 +1,12 @@
 import os
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 
 
 def generate_launch_description():
@@ -127,6 +129,25 @@ def generate_launch_description():
             ]        
         )
     )
+
+    # Marpy biodiversity: camera + phone page at http://TurtleBots.local:8000
+    # (see ROS/osr_biodiversity/README.md). Camera problems only print a warning, so they
+    # can't stop the driving. Turn it off for one run with enable_biodiversity:=false, or
+    # pick a camera with biodiversity_camera:=csi / usb / auto.
+    ld.add_action(DeclareLaunchArgument('enable_biodiversity', default_value='true'))
+    ld.add_action(DeclareLaunchArgument('biodiversity_camera', default_value='auto'))
+    try:
+        biodiversity_launch = os.path.join(
+            get_package_share_directory('osr_biodiversity'), 'launch', 'biodiversity.launch.py')
+    except PackageNotFoundError:
+        ld.add_action(LogInfo(msg='osr_biodiversity is not built, so the camera page is off. '
+                                  'Build it with colcon to turn it on.'))
+    else:
+        ld.add_action(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(biodiversity_launch),
+            launch_arguments={'camera': LaunchConfiguration('biodiversity_camera')}.items(),
+            condition=IfCondition(LaunchConfiguration('enable_biodiversity')),
+        ))
 
    # ld.add_action(
    #     Node(

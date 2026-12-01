@@ -18,8 +18,9 @@ you start the page.
 
 | Camera | `camera:=` | Status |
 |---|---|---|
-| **Arducam OV5647** ribbon-cable (CSI) camera | `csi` (the default) | ✅ Camera tested on our rover |
-| **USB webcam**, e.g. Logitech C920x | `usb` | 🚧 We'll set this up later |
+| **Pick for me**: a USB webcam if one is plugged in, otherwise the ribbon camera | `auto` (the default) | ✅ |
+| **Arducam OV5647** ribbon-cable (CSI) camera | `csi` | ✅ Camera tested on our rover |
+| **USB webcam**, e.g. Logitech C920x | `usb` | ✅ Tested on our rover |
 | A photo file, for testing without a camera | `test` | ✅ |
 | Nothing: start only the page | `none` | For when you start a camera yourself |
 
@@ -38,7 +39,7 @@ you start the page.
    - **CSI camera (OV5647):** follow the [camera guide](../../TTB-Camera.md) through Step 5.2.
      It builds libcamera and camera_ros. Don't install `ros-jazzy-camera-ros` with apt: it
      brings a second libcamera that can't use the Pi 5's camera hardware.
-   - **USB webcam (later):** `ros2 launch` needs `usb_cam`. If you ran `rosdep install` as in
+   - **USB webcam:** `ros2 launch` needs `usb_cam`. If you ran `rosdep install` as in
      [TTB-README step 2.3](../../TTB-README.md#23-get-the-newest-code-onto-the-pi), it's already
      installed. Otherwise, or to get `v4l2-ctl` for finding the webcam, run:
 
@@ -63,18 +64,20 @@ Without a key everything still works, but photos are saved as **pending**. Tap
 1. Start the camera and the page. Use the line for your camera:
 
    ```bash
-   # CSI camera (OV5647)
+   # Pick automatically: the USB webcam if plugged in, otherwise the ribbon camera
    ros2 launch osr_biodiversity biodiversity.launch.py
 
-   # USB webcam (see "Finding the USB webcam" below for the video_device name)
-   ros2 launch osr_biodiversity biodiversity.launch.py camera:=usb \
-     video_device:=/dev/v4l/by-id/usb-046d_HD_Pro_Webcam_C920_XXXX-video-index0
+   # Force one camera
+   ros2 launch osr_biodiversity biodiversity.launch.py camera:=csi
+   ros2 launch osr_biodiversity biodiversity.launch.py camera:=usb
 
    # No camera: put a plant photo at ~/test_plants/test.jpg first
    ros2 launch osr_biodiversity biodiversity.launch.py camera:=test
    ```
 
-   With the CSI camera, a `camera_calibration_parsers` error about a missing calibration file
+   The first lines say which camera it picked ("Using USB webcam ..." or "Using the ribbon
+   (CSI) camera"). If a camera can't start, you get a WARNING line and the page still runs,
+   showing "No camera image". With the CSI camera, a `camera_calibration_parsers` error about a missing calibration file
    is normal and harmless (see the [camera guide](../../TTB-Camera.md#step-5-start-the-camera)).
 
 2. On a phone on the same network (home Wi-Fi or the phone's hotspot), open
@@ -97,8 +100,9 @@ ls /dev/v4l/by-id/           # stable names, e.g. usb-046d_HD_Pro_Webcam_C920_..
 
 On a Pi 5 the CSI camera hardware uses `/dev/video0`-`video7`, so a USB webcam is
 usually `/dev/video8` or higher. The `/dev/v4l/by-id/...-video-index0` name never changes,
-so prefer it. `video_device` has no default: with `camera:=usb`, the launch stops and asks
-for it. Other USB settings: `image_width` (`1920`), `image_height` (`1080`), and `framerate`
+so prefer it. If you don't give `video_device`, the first webcam in `/dev/v4l/by-id/` is used,
+which is right when only one is plugged in. The device is looked up once, at start, so
+restart the launch after swapping webcams. Other USB settings: `image_width` (`1920`), `image_height` (`1080`), and `framerate`
 (`10.0`).
 
 Identify needs internet (Pl@ntNet runs online). In the field, the Pi joins the phone's
@@ -113,6 +117,7 @@ hotspot, and the hotspot provides the internet.
 | **Use phone photo** | Opens the phone camera; the photo is saved on the rover and identified |
 | **Save photo to phone** | Downloads the observation photo |
 | **Retry waiting** | Identifies photos saved while offline or without a key |
+| **Delete** | Removes an observation from the list and the CSV, after asking. The photo isn't destroyed: it moves to `~/bio_data/deleted/` |
 | **Download CSV** | The whole observation log |
 
 Hold the camera still and 10-30 cm from the plant. Stop the rover before taking an
@@ -124,40 +129,34 @@ OV5647 has fixed focus, so plants very close to it can look soft.)
 ```
 ~/bio_data/
 ├── observations.csv
-└── 2026-12-05/img_00001.jpg ...
+├── 2026-12-05/img_00001.jpg ...
+└── deleted/                     # deleted photos + deleted_observations.csv
 ```
+
+To undo a delete, move the photo back from `deleted/` and copy its row from
+`deleted/deleted_observations.csv` into `observations.csv`. Numbers of deleted observations
+are never reused.
 
 `observations.csv` columns: `id, time, photo, source, organ, status, scientific_name,
 common_name, score, alternatives, latitude, longitude, reviewed, notes`.
 AI identifications can be wrong, so have a person check them and set `reviewed` to `yes`.
 
-## Start it with the rover (optional)
+## Start it with the rover
 
-Add this to `osr_bringup/launch/osr_mod_launch.py`, inside `generate_launch_description()`
-before `return ld`. The rover's startup service runs that file.
+`osr_bringup/launch/osr_mod_launch.py` includes this launch file, so the rover's startup
+service starts the page together with the driving. A camera problem only prints a warning, so
+it can't stop the driving. If `osr_biodiversity` isn't built, the rover drives without the page.
 
-```python
-from launch.actions import IncludeLaunchDescription
-from launch.conditions import IfCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch_ros.substitutions import FindPackageShare
+Options for a hand-started run (stop the service first, `sudo systemctl stop osr_startup`):
 
-ld.add_action(DeclareLaunchArgument('enable_biodiversity', default_value='true'))
-ld.add_action(IncludeLaunchDescription(
-    PythonLaunchDescriptionSource(PathJoinSubstitution(
-        [FindPackageShare('osr_biodiversity'), 'launch', 'biodiversity.launch.py'])),
-    launch_arguments={
-        'camera': 'csi',
-        # For a USB webcam instead:
-        # 'camera': 'usb',
-        # 'video_device': '/dev/v4l/by-id/usb-046d_HD_Pro_Webcam_C920_XXXX-video-index0',
-    }.items(),
-    condition=IfCondition(LaunchConfiguration('enable_biodiversity')),
-))
+```bash
+ros2 launch osr_bringup osr_mod_launch.py enable_biodiversity:=false   # driving only
+ros2 launch osr_bringup osr_mod_launch.py biodiversity_camera:=csi     # force the ribbon camera
 ```
 
-Turn it off for a run with `enable_biodiversity:=false`.
+To change what the service uses, edit the `default_value` of those two arguments in
+`osr_mod_launch.py`. Don't also start `biodiversity.launch.py` by hand while the service runs:
+the second copy can't use port 8000.
 
 ## Tests
 

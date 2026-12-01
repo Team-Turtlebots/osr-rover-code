@@ -24,12 +24,12 @@ Guidance for working in this package. See `README.md` for setup and usage.
   `ros-jazzy-camera-ros`/`ros-jazzy-libcamera`: rosdep would pull in the second libcamera.
   Tested: 1296x972 at ~30 fps on `/camera/image_raw`. A missing calibration file error from
   `camera_calibration_parsers` is expected and harmless.
-- A USB UVC webcam (the team has a Logitech C920x) with `usb_cam` is the other option; not yet
-  set up on the rover.
+- A USB UVC webcam (the team has a Logitech C920x) with `usb_cam` also works on the rover.
 - The CSI hardware (`rp1-cfe`) registers `/dev/video0`-`video7` whether or not a camera is
   attached, so a USB webcam is usually `/dev/video8+`. Prefer `/dev/v4l/by-id/...-video-index0`.
-  The launch file therefore has no default `video_device` and stops with a hint if `camera:=usb`
-  is used without one.
+  With no `video_device`, the launch file picks the first `/dev/v4l/by-id/usb-*-video-index0`
+  (the CSI hardware has no by-id entry, so it is never picked). usb_cam mishandles by-id links
+  (`/dev/../../video0`), so the launch resolves them with `os.path.realpath` first.
 - The Pi is powered from the PCB's 5 V rail (Pololu D24V150F5, 15 A) through screw terminals,
   not USB-C PD, so it limits USB to 0.6 A total unless `PSU_MAX_CURRENT=5000` is set in the
   EEPROM. A single webcam fits. Heavier USB devices (e.g. Luxonis OAK-D Lite, ~5 W) need that
@@ -47,7 +47,10 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
                                                                └─ image_utils.py  sensor_msgs/Image → BGR numpy
 ```
 
-- `launch/biodiversity.launch.py`: `camera:=csi|usb|test|none` (default `csi`). Every source is remapped to
+- `launch/biodiversity.launch.py`: `camera:=auto|csi|usb|test|none` (default `auto`: USB webcam
+  if present, else CSI). It is included by `osr_mod_launch.py`, so it runs in the same launch as
+  the driving nodes: **an exception in this launch file stops the driving too**. Camera problems
+  must return a `LogInfo` warning and skip the camera, never raise. Every source is remapped to
   `image_topic` (default `/camera/image_raw`), so swapping cameras never touches the web node.
 - `observations.py`, `plantnet.py`, `image_utils.py`, `web_app.py` have **no ROS imports** and
   are unit-tested. Keep it that way: put ROS glue only in `web_node.py`.
@@ -91,7 +94,7 @@ the Pi yet. Next, roughly in order:
 1. First run on the Pi with the OV5647: `camera:=csi`, live view (check colors), Identify,
    phone upload, CSV. Later, the same with the C920x on `camera:=usb`.
 2. Confirm the Pl@ntNet API call against the real service.
-3. Add it to `osr_mod_launch.py` (after the demo setup is stable).
+3. ~~Add it to `osr_mod_launch.py`~~ done 2026-12-01 (`enable_biodiversity`, `biodiversity_camera`).
 4. `capture_node`: save a photo every N seconds while driving.
 5. GPS (`/fix` from a USB GPS) into `latitude`/`longitude`.
 6. Animals: run MegaDetector + SpeciesNet on a laptop over saved photos; import results.
