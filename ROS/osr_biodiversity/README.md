@@ -122,7 +122,9 @@ hotspot, and the hotspot provides the internet.
 | **Download CSV** | The whole observation log |
 | **Where is the rover?** | Paste today's location (latitude, longitude) from a map app. Marpy has no GPS yet, so new photos get this location. Remembered after a restart |
 | **Mark checked** | A person has checked the ID (sets `reviewed` to `yes`). Tap again to uncheck |
-| **Download for iNaturalist** | A zip of the checked observations, ready to upload (see below) |
+| **Wild / Planted** | Tap to say people planted it (garden, pot, flower bed). iNaturalist calls this "captive / cultivated" |
+| **iNaturalist: Connect** | Paste the team's iNaturalist sign-in code; checked observations then upload by themselves (see below) |
+| **Download for iNaturalist** | A zip of the checked observations for uploading by hand (see below) |
 
 Hold the camera still and 10-30 cm from the plant. Stop the rover before taking an
 Identify photo so the picture isn't blurry. (The C920x also needs a moment to autofocus. The
@@ -130,8 +132,37 @@ OV5647 has fixed focus, so plants very close to it can look soft.)
 
 ## Sharing on iNaturalist
 
-Marpy doesn't post to iNaturalist itself (that would need an iNaturalist login on the rover).
-Instead, **Download for iNaturalist** makes a zip with:
+### Automatic upload
+
+1. An adult signs in to the team's iNaturalist account on a phone and opens
+   https://www.inaturalist.org/users/api_token. It shows a long code.
+2. Copy the code, paste it into the **iNaturalist** card on Marpy's page, and tap **Connect**.
+   The page shows the account name, so you know it worked.
+3. From then on, for 24 hours, every observation marked **checked** uploads by itself about once
+   a minute while the rover has internet: photo, date, location, species and planted/wild. Each
+   observation in the list gets an **On iNaturalist ↗** link. **Upload now** doesn't wait.
+
+The code is saved on the rover in `~/.config/osr_biodiversity/inat_token` (only the rover's user
+can read it) and stops working after 24 hours; then paste a new one. Treat it like a password:
+anyone with it can post as the team for a day. The page is plain `http`, so only connect on the
+team's own hotspot.
+
+Good to know:
+- **A person must check every observation.** iNaturalist doesn't allow observations or IDs a
+  machine posts with nobody looking, and can suspend the account for it
+  (https://www.inaturalist.org/pages/machine_generated_content). That's why only **checked**
+  observations upload.
+- The exact location is hidden on iNaturalist by default (`inat_geoprivacy: obscured` in
+  `config/biodiversity_params.yaml`; `open` shows it).
+- Observations without a location wait with a note: use the zip for those.
+- After an observation is on iNaturalist, changing or deleting it on Marpy doesn't change
+  iNaturalist. Fix it on the iNaturalist website.
+- No iNaturalist "app" registration is needed for this. (A future version could use one to avoid
+  pasting the code each day.)
+
+### By hand
+
+**Download for iNaturalist** makes a zip with:
 
 - one photo per checked observation, named like `marpy_00001_Acer_rubrum.jpg`, with the date
   and location written inside the photo the way a phone camera does
@@ -144,8 +175,7 @@ date and place from the photos. Photos taken before a location was set have none
 map for those cards. Tick "Captive / cultivated" for planted plants, and consider "Obscured"
 geoprivacy near homes or schools.
 
-Only observations marked **checked** go in the zip, because iNaturalist expects a person to stand
-behind every observation.
+Only observations marked **checked** go in the zip, for the same reason.
 
 ## Data
 
@@ -162,7 +192,8 @@ To undo a delete, move the photo back from `deleted/` and copy its row from
 are never reused.
 
 `observations.csv` columns: `id, time, photo, source, organ, status, scientific_name,
-common_name, score, alternatives, latitude, longitude, reviewed, notes`.
+common_name, score, alternatives, latitude, longitude, reviewed, notes, cultivated, inat_id,
+inat_note`.
 AI identifications can be wrong, so have a person check them and set `reviewed` to `yes`.
 
 ## Start it with the rover
@@ -216,4 +247,6 @@ python3-requests python3-opencv`.
 | `cv2` import fails mentioning numpy | The venv has its own numpy that doesn't match the system OpenCV. In the venv: `python3 -m pip uninstall numpy`. |
 | "Pl@ntNet rejected the API key" | Check the key file has only the key, no spaces or quotes. |
 | "Couldn't reach Pl@ntNet" | No internet. Photos stay pending; tap **Retry waiting** later. |
+| "iNaturalist sign-in code has expired" | Codes last 24 hours. Get a new one from inaturalist.org/users/api_token. |
+| Note "iNaturalist refused it" on an observation | Read the note, fix the problem, then tap **Checked ✓** twice (uncheck, check) to try again. |
 | Phone can't open `TurtleBots.local` | Some Android phones and school networks don't support `.local`. Use the IP. |

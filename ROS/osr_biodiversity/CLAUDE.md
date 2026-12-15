@@ -46,6 +46,7 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
                                                                ├─ observations.py photos + observations.csv
                                                                ├─ settings.py     settings.json (camera rotation, field site)
                                                                ├─ inat_export.py  zip of checked photos for iNaturalist
+                                                               ├─ inaturalist.py  automatic upload of checked rows (+ background thread)
                                                                └─ image_utils.py  sensor_msgs/Image → BGR numpy
 ```
 
@@ -54,7 +55,7 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
   the driving nodes: **an exception in this launch file stops the driving too**. Camera problems
   must return a `LogInfo` warning and skip the camera, never raise. Every source is remapped to
   `image_topic` (default `/camera/image_raw`), so swapping cameras never touches the web node.
-- `observations.py`, `plantnet.py`, `image_utils.py`, `settings.py`, `inat_export.py`, `web_app.py` have **no ROS imports** and
+- `observations.py`, `plantnet.py`, `image_utils.py`, `settings.py`, `inat_export.py`, `inaturalist.py`, `web_app.py` have **no ROS imports** and
   are unit-tested. Keep it that way: put ROS glue only in `web_node.py`.
 - `web_app.create_app()` takes callables (`get_jpeg`, `identifier`, `get_status`,
   `normalize_upload`) so tests use fakes. Add new features the same way.
@@ -102,8 +103,12 @@ the Pi yet. Next, roughly in order:
 6. Animals: run MegaDetector + SpeciesNet on a laptop over saved photos; import results.
 7. ~~iNaturalist sharing~~ draft 2026-12-15: field-site location (stand-in for GPS), "Mark checked",
    and a "Download for iNaturalist" zip (`inat_export.py`, photos with EXIF date + GPS for manual
-   upload). iNaturalist's species-ID model has no public API, so Pl@ntNet stays the identifier.
-   Later: direct upload with an iNaturalist OAuth app; Darwin Core export for GBIF.
+   upload). Automatic upload (`inaturalist.py`): an adult pastes a 24 h JWT from
+   inaturalist.org/users/api_token; checked rows upload via API v1 (observations +
+   observation_photos). iNaturalist's species-ID model has no public API, so Pl@ntNet stays the
+   identifier. **Never upload rows a person hasn't checked** (iNaturalist's machine-generated
+   content rule; the account can be suspended). Not yet tried against the real API.
+   Later: an iNaturalist OAuth app so the code needn't be pasted daily; Darwin Core export.
 8. Optional: BirdNET on the webcam microphone.
 
 Known limits: Flask's development server (fine on a LAN, not for the internet); no login, so

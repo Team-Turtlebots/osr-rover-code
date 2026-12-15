@@ -1,4 +1,8 @@
 import io
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))   # lets tests share the fake iNaturalist
 from datetime import datetime
 
 import pytest
@@ -170,3 +174,35 @@ def test_review_then_inaturalist_zip(tmp_path):
 def test_review_unknown_observation_is_404(tmp_path):
     client, _ = make_client(tmp_path)
     assert client.post('/api/review', data={'id': '99'}).status_code == 404
+
+
+def make_inat_client(tmp_path):
+    from osr_biodiversity import inaturalist as inat
+    from test_inaturalist import FakeINat
+    store = ObservationStore(tmp_path / 'data', clock=lambda: datetime(2026, 12, 5, 10, 0, 0))
+    fake = FakeINat()
+    make = lambda t: inat.Client(t, session=fake, pause=0)   # noqa: E731
+    uploader = inat.Uploader(store, inat.SignIn(tmp_path / 'token'), make_client=make)
+    app = create_app(FakeCamera(), store, identifier=lambda j, o: MATCH,
+                     get_status=lambda: {'camera_ok': True}, settings=Settings(tmp_path / 'data'),
+                     normalize_upload=lambda d: d, uploader=uploader, make_client=make)
+    return app.test_client(), store, fake
+
+
+def test_inat_sign_in_then_checked_observation_uploads(tmp_path):
+    client, store, fake = make_inat_client(tmp_path)
+    client.post('/api/site', data={'text': '33.749, -84.388'})
+    obs_id = client.post('/api/identify').get_json()['observation']['id']
+    client.post('/api/planted', data={'id': obs_id, 'cultivated': 'yes'})
+    client.post('/api/review', data={'id': obs_id, 'reviewed': 'yes'})
+    assert client.get('/api/status').get_json()['inat']['waiting'] == 1
+
+    assert client.post('/api/inat/signin', data={'token': 'wrong-token-but-long-enough'}).status_code == 400
+    r = client.post('/api/inat/signin', data={'token': fake.token})
+    assert 'turtlebots_team' in r.get_json()['message']
+    assert client.post('/api/inat/upload').get_json()['uploaded'] == 1
+
+    row = client.get('/api/observations').get_json()['observations'][0]
+    assert row['inat_url'] == 'https://www.inaturalist.org/observations/5001'
+    assert row['cultivated'] == 'yes'
+    assert client.get('/api/status').get_json()['inat']['waiting'] == 0

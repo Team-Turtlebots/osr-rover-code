@@ -11,6 +11,7 @@ from datetime import datetime
 from flask import Flask, Response, jsonify, request, send_file
 
 from . import inat_export
+from .inaturalist import Client, INatError, TOKEN_PAGE, clean_token, observation_url
 from .plantnet import ORGANS, PlantNetError
 from .settings import parse_site_text
 
@@ -39,7 +40,8 @@ def default_normalize_upload(data, max_side=2048, quality=90):
 
 def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
                stream_width=640, stream_fps=10.0, stream_quality=70,
-               normalize_upload=default_normalize_upload):
+               normalize_upload=default_normalize_upload, uploader=None,
+               make_client=Client):
     """
     get_jpeg(max_width=None, quality=None) -> bytes or None
         Latest camera frame as JPEG; None if no frame has arrived yet.
@@ -52,6 +54,10 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
     settings
         a settings.Settings (camera rotation, field site); get_jpeg applies the
         rotation. None hides the Rotate button and the field site card.
+    uploader
+        an inaturalist.Uploader for automatic iNaturalist uploads. None hides
+        the iNaturalist card. make_client(token) -> inaturalist.Client (tests
+        pass a fake).
     """
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
@@ -203,13 +209,71 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
         obs_id = request.form.get('id', '')
         value = 'yes' if request.form.get('reviewed', 'yes') == 'yes' else 'no'
         try:
-            row = store.update(obs_id, reviewed=value)
+            fields = {'reviewed': value}
+            old = store.get(obs_id)
+            if value == 'yes' and not old.get('inat_id'):
+                fields['inat_note'] = ''      # checking again clears an old upload problem
+            row = store.update(obs_id, **fields)
         except KeyError:
             return jsonify(error=f'Observation #{obs_id} was not found.'), 404
-        message = (f"Observation #{row['id']} marked as checked. It will be in the "
-                   "iNaturalist download." if value == 'yes' else
-                   f"Observation #{row['id']} unchecked. It won't be in the iNaturalist download.")
+        if value == 'yes':
+            message = f"Observation #{row['id']} marked as checked. " + (
+                'It will upload to iNaturalist.' if uploader else
+                'It will be in the iNaturalist download.')
+        else:
+            message = f"Observation #{row['id']} unchecked." + (
+                " It's already on iNaturalist; change or delete it there." if row.get('inat_id')
+                else " It won't go to iNaturalist.")
         return jsonify(observation=row, message=message)
+
+    @app.post('/api/planted')
+    def planted():
+        """Wild or planted by people? iNaturalist calls planted 'captive / cultivated'."""
+        obs_id = request.form.get('id', '')
+        value = 'yes' if request.form.get('cultivated', 'yes') == 'yes' else ''
+        try:
+            row = store.update(obs_id, cultivated=value)
+        except KeyError:
+            return jsonify(error=f'Observation #{obs_id} was not found.'), 404
+        message = (f"#{row['id']} marked as planted by people." if value else
+                   f"#{row['id']} marked as wild.")
+        if row.get('inat_id'):
+            message += ' It is already on iNaturalist, so change it there too.'
+        return jsonify(observation=row, message=message)
+
+    @app.post('/api/inat/signin')
+    def inat_signin():
+        if uploader is None:
+            return jsonify(error='iNaturalist upload is not set up on this rover.'), 404
+        token = clean_token(request.form.get('token'))
+        if len(token) < 20:
+            return jsonify(error=f'That doesn\'t look like a sign-in code. Open {TOKEN_PAGE}, '
+                                 'copy the whole long code, and paste it here.'), 400
+        try:
+            login = make_client(token).whoami()
+        except INatError as e:
+            return jsonify(error=str(e)), 400
+        uploader.sign_in.save(token, login)
+        waiting = len(uploader.waiting())
+        return jsonify(inat=uploader.sign_in.status(),
+                       message=f"Signed in to iNaturalist as {login or 'the team account'}. "
+                               f'{waiting} checked observation(s) will upload now.'
+                               if waiting else
+                               f"Signed in to iNaturalist as {login or 'the team account'}. "
+                               'Checked observations will upload by themselves.')
+
+    @app.post('/api/inat/signout')
+    def inat_signout():
+        if uploader is None:
+            return jsonify(error='iNaturalist upload is not set up on this rover.'), 404
+        uploader.sign_in.forget()
+        return jsonify(message='Signed out of iNaturalist. Nothing more will upload.')
+
+    @app.post('/api/inat/upload')
+    def inat_upload():
+        if uploader is None:
+            return jsonify(error='iNaturalist upload is not set up on this rover.'), 404
+        return jsonify(uploader.upload_waiting())
 
     @app.get('/inaturalist.zip')
     def inaturalist_zip():
@@ -235,7 +299,10 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
             limit = max(0, min(int(request.args.get('limit', 20)), 500))
         except ValueError:
             limit = 20
-        return jsonify(observations=store.recent(limit))
+        rows = store.recent(limit)
+        for row in rows:
+            row['inat_url'] = observation_url(row['inat_id']) if row.get('inat_id') else ''
+        return jsonify(observations=rows)
 
     @app.get('/api/status')
     def status():
@@ -244,6 +311,9 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
                 'rotation': settings.rotation if settings else None,
                 'site': settings.site if settings else None,
                 'checked': sum(inat_export.is_checked(r) for r in store.all())}
+        if uploader is not None:
+            info['inat'] = dict(uploader.sign_in.status(), waiting=len(uploader.waiting()),
+                                last_message=uploader.last_message)
         if get_status:
             info.update(get_status())
         return jsonify(info)
@@ -311,10 +381,10 @@ button:focus-visible, .button:focus-visible { outline:3px solid var(--accent); o
 .sci { font-style:italic; font-weight:600; }
 .score { font-variant-numeric: tabular-nums; font-weight:600; white-space:nowrap; }
 .row { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
-ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
-li { display:grid; grid-template-columns: 64px 1fr auto; gap:10px; align-items:center; }
+#recent { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; }
+#recent li { display:grid; grid-template-columns: 64px 1fr auto; gap:10px; align-items:center; }
 .delete { font-size:14px; padding:7px 11px; color:var(--err); border-color:var(--line); }
-li img { width:64px; height:64px; object-fit:cover; border-radius:8px; background:var(--line); }
+#recent li img { width:64px; height:64px; object-fit:cover; border-radius:8px; background:var(--line); }
 .pill { font-size:12px; border-radius:999px; padding:2px 8px; border:1px solid var(--line); }
 .pill.pending { color:var(--warn); border-color:var(--warn); }
 .pill.no_match { color:var(--muted); }
@@ -322,10 +392,14 @@ li img { width:64px; height:64px; object-fit:cover; border-radius:8px; backgroun
 .result-photo { width:100%; border-radius:8px; }
 .check { font-size:14px; padding:7px 11px; }
 .check[aria-pressed="true"] { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
-li .buttons { display:flex; flex-direction:column; gap:6px; }
+#recent li .buttons { display:flex; flex-direction:column; gap:6px; }
 input[type=text] { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--line);
                    background:var(--bg); color:var(--fg); width:100%; }
 #siteNow.unset { color:var(--warn); }
+.note { font-size:13px; color:var(--warn); }
+.inat-link { font-size:13px; color:var(--accent); }
+ol { margin:0; padding-left:20px; display:flex; flex-direction:column; gap:4px; }
+a { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -373,6 +447,30 @@ input[type=text] { font:inherit; padding:10px 12px; border-radius:10px; border:1
       <button type="submit">Set location</button>
     </form>
     <button type="button" id="siteClear" hidden>Clear location</button>
+  </section>
+
+  <section class="card" id="inatCard" hidden>
+    <div class="row"><h2>iNaturalist</h2><span id="inatNow" class="muted"></span></div>
+    <div id="inatSignedOut">
+      <span class="muted">Checked observations upload by themselves once an adult signs in
+        (the code lasts 24 hours):</span>
+      <ol class="muted">
+        <li>On this phone, open <a href="https://www.inaturalist.org/users/api_token" target="_blank" rel="noopener">inaturalist.org/users/api_token</a>
+          and sign in to the team account.</li>
+        <li>Copy the whole long code it shows.</li>
+        <li>Come back here, paste it, and tap Connect.</li>
+      </ol>
+      <form id="inatForm" class="actions" style="margin-top:8px">
+        <input type="text" id="inatToken" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="Paste the code" aria-label="iNaturalist sign-in code">
+        <button type="submit">Connect</button>
+      </form>
+    </div>
+    <div id="inatSignedIn" class="actions" hidden>
+      <button type="button" id="inatUpload" class="primary">Upload now</button>
+      <button type="button" id="inatSignout">Sign out</button>
+    </div>
+    <span id="inatMsg" class="muted"></span>
   </section>
 
   <section class="card">
@@ -486,6 +584,42 @@ document.addEventListener('click', async e => {
   finally { loadRecent(); loadStatus(); }
 });
 
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-planted]'); if (!btn) return;
+  const planted = btn.getAttribute('aria-pressed') === 'true';
+  btn.disabled = true;
+  const fd = new FormData(); fd.append('id', btn.dataset.planted); fd.append('cultivated', planted ? 'no' : 'yes');
+  try { say((await post('/api/planted', fd)).message); }
+  catch (err) { say(err.message, 'err'); }
+  finally { loadRecent(); }
+});
+
+$('inatForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const fd = new FormData(); fd.append('token', $('inatToken').value);
+  $('inatMsg').textContent = 'Checking the code with iNaturalist…';
+  try {
+    $('inatMsg').textContent = (await post('/api/inat/signin', fd)).message;
+    $('inatToken').value = '';
+    const u = await post('/api/inat/upload', new FormData());
+    $('inatMsg').textContent = u.message;
+  } catch (err) { $('inatMsg').textContent = err.message; }
+  finally { loadStatus(); loadRecent(); }
+});
+
+$('inatUpload').addEventListener('click', async () => {
+  $('inatUpload').disabled = true; $('inatMsg').textContent = 'Uploading…';
+  try { $('inatMsg').textContent = (await post('/api/inat/upload', new FormData())).message; }
+  catch (err) { $('inatMsg').textContent = err.message; }
+  finally { $('inatUpload').disabled = false; loadStatus(); loadRecent(); }
+});
+
+$('inatSignout').addEventListener('click', async () => {
+  try { $('inatMsg').textContent = (await post('/api/inat/signout', new FormData())).message; }
+  catch (err) { $('inatMsg').textContent = err.message; }
+  finally { loadStatus(); }
+});
+
 $('siteForm').addEventListener('submit', async e => {
   e.preventDefault();
   const fd = new FormData(); fd.append('text', $('siteText').value);
@@ -522,10 +656,14 @@ async function loadRecent() {
       <div><div class="row"><span class="sci">${esc(o.scientific_name || 'Not identified yet')}</span>
       <span class="score">${pct(o.score)}</span></div>
       <div class="muted">${esc(o.common_name)}${o.common_name ? ' · ' : ''}#${esc(o.id)} · ${esc(o.source)} · ${esc(o.time.replace('T', ' '))}
-      <span class="pill ${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span></div></div>
+      <span class="pill ${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span></div>
+      ${o.inat_url ? `<a class="inat-link" href="${esc(o.inat_url)}" target="_blank" rel="noopener">On iNaturalist ↗</a>` : ''}
+      ${o.inat_note ? `<div class="note">${esc(o.inat_note)}</div>` : ''}</div>
       <div class="buttons">
         <button type="button" class="check" data-check="${esc(o.id)}" aria-pressed="${o.reviewed === 'yes'}"
           aria-label="Mark observation ${esc(o.id)} as checked">${o.reviewed === 'yes' ? 'Checked ✓' : 'Mark checked'}</button>
+        <button type="button" class="check" data-planted="${esc(o.id)}" aria-pressed="${o.cultivated === 'yes'}"
+          aria-label="Planted by people? Observation ${esc(o.id)}">${o.cultivated === 'yes' ? 'Planted' : 'Wild'}</button>
         <button type="button" class="delete" data-delete="${esc(o.id)}" aria-label="Delete observation ${esc(o.id)}">Delete</button>
       </div></li>`).join('');
   } catch (e) { /* keep the old list */ }
@@ -544,6 +682,16 @@ async function loadStatus() {
       $('siteNow').textContent = s.site ? s.site.latitude + ', ' + s.site.longitude : 'Not set';
       $('siteNow').className = s.site ? 'muted' : 'unset';
       $('siteClear').hidden = !s.site;
+    }
+    if (s.inat) {
+      $('inatCard').hidden = false;
+      $('inatSignedOut').hidden = s.inat.signed_in;
+      $('inatSignedIn').hidden = !s.inat.signed_in;
+      $('inatNow').textContent = s.inat.signed_in
+        ? 'Signed in' + (s.inat.login ? ' as ' + s.inat.login : '') + ' until ' + s.inat.expires.replace('T', ' ')
+        : 'Not signed in';
+      if (s.inat.waiting) parts.push(s.inat.waiting + ' to upload');
+      if (s.inat.last_message && !$('inatMsg').textContent) $('inatMsg').textContent = s.inat.last_message;
     }
     $('status').textContent = parts.join(' · ');
   } catch (e) { $('status').textContent = 'Rover not reachable'; }

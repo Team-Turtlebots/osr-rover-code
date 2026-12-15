@@ -33,6 +33,9 @@ FIELDS = [
     'longitude',
     'reviewed',         # 'yes' once a person has checked the ID
     'notes',            # last error message, or a person's notes
+    'cultivated',       # 'yes' if people planted it (garden, pot, flower bed)
+    'inat_id',          # iNaturalist observation number, once uploaded
+    'inat_note',        # why it isn't on iNaturalist yet, if something went wrong
 ]
 
 STATUS_PENDING = 'pending'
