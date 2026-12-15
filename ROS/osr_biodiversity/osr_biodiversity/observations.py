@@ -160,6 +160,11 @@ class ObservationStore:
             rows = self._read_rows()
         return [dict(r) for r in reversed(rows[-limit:])] if limit > 0 else []
 
+    def all(self):
+        """Every row, oldest first."""
+        with self._lock:
+            return [dict(r) for r in self._read_rows()]
+
     def pending(self):
         with self._lock:
             return [dict(r) for r in self._read_rows() if r['status'] == STATUS_PENDING]

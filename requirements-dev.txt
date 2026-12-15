@@ -17,3 +17,4 @@ numpy
 flask
 requests
 opencv-python-headless   # the yuyv image and phone-upload tests use OpenCV
+piexif                   # writes date and location into photos for the iNaturalist zip

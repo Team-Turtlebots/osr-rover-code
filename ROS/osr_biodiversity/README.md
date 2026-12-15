@@ -29,7 +29,7 @@ you start the page.
 1. Install what the page needs, then build it:
 
    ```bash
-   sudo apt install ros-jazzy-image-publisher python3-flask python3-requests python3-opencv
+   sudo apt install ros-jazzy-image-publisher python3-flask python3-requests python3-opencv python3-piexif
    cd ~/osr_ws && source venv/bin/activate
    python3 -m colcon build --symlink-install --packages-select osr_biodiversity
    source install/setup.bash
@@ -120,10 +120,32 @@ hotspot, and the hotspot provides the internet.
 | **Retry waiting** | Identifies photos saved while offline or without a key |
 | **Delete** | Removes an observation from the list and the CSV, after asking. The photo isn't destroyed: it moves to `~/bio_data/deleted/` |
 | **Download CSV** | The whole observation log |
+| **Where is the rover?** | Paste today's location (latitude, longitude) from a map app. Marpy has no GPS yet, so new photos get this location. Remembered after a restart |
+| **Mark checked** | A person has checked the ID (sets `reviewed` to `yes`). Tap again to uncheck |
+| **Download for iNaturalist** | A zip of the checked observations, ready to upload (see below) |
 
 Hold the camera still and 10-30 cm from the plant. Stop the rover before taking an
 Identify photo so the picture isn't blurry. (The C920x also needs a moment to autofocus. The
 OV5647 has fixed focus, so plants very close to it can look soft.)
+
+## Sharing on iNaturalist
+
+Marpy doesn't post to iNaturalist itself (that would need an iNaturalist login on the rover).
+Instead, **Download for iNaturalist** makes a zip with:
+
+- one photo per checked observation, named like `marpy_00001_Acer_rubrum.jpg`, with the date
+  and location written inside the photo the way a phone camera does
+- `marpy_for_inaturalist.csv` with Pl@ntNet's ID for each photo
+- `HOW_TO_UPLOAD.txt` with the upload steps
+
+An adult signs in to the team's iNaturalist account, opens
+https://www.inaturalist.org/observations/upload, and drags the photos in. iNaturalist reads the
+date and place from the photos. Photos taken before a location was set have none: set it on the
+map for those cards. Tick "Captive / cultivated" for planted plants, and consider "Obscured"
+geoprivacy near homes or schools.
+
+Only observations marked **checked** go in the zip, because iNaturalist expects a person to stand
+behind every observation.
 
 ## Data
 

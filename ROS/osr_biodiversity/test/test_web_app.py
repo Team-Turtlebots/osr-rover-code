@@ -110,7 +110,8 @@ def test_observations_photo_and_csv_routes(tmp_path):
 def test_status(tmp_path):
     client, _ = make_client(tmp_path, identifier=None)
     s = client.get('/api/status').get_json()
-    assert s == {'plantnet_ready': False, 'pending': 0, 'rotation': 0, 'camera_ok': True}
+    assert s == {'plantnet_ready': False, 'pending': 0, 'rotation': 0, 'camera_ok': True,
+                 'site': None, 'checked': 0}
 
 
 def test_delete_observation(tmp_path):
@@ -129,3 +130,43 @@ def test_rotate_button_turns_90_each_time_and_wraps(tmp_path):
     assert angles == [90, 180, 270, 0]
     assert client.post('/api/rotate', data={'rotation': '180'}).get_json()['rotation'] == 180
     assert client.post('/api/rotate', data={'rotation': '45'}).status_code == 400
+
+
+def test_field_site_is_added_to_new_photos(tmp_path):
+    client, _ = make_client(tmp_path)
+    r = client.post('/api/site', data={'text': '33.7490, -84.3880'})
+    assert r.status_code == 200
+    assert client.get('/api/status').get_json()['site'] == {'latitude': 33.749, 'longitude': -84.388}
+    obs = client.post('/api/identify').get_json()['observation']
+    assert (obs['latitude'], obs['longitude']) == ('33.749', '-84.388')
+
+
+def test_bad_field_site_is_400(tmp_path):
+    client, _ = make_client(tmp_path)
+    assert client.post('/api/site', data={'text': 'Atlanta'}).status_code == 400
+
+
+def test_review_then_inaturalist_zip(tmp_path):
+    pytest.importorskip('piexif')
+    cv2 = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    import zipfile
+    jpeg = cv2.imencode('.jpg', np.zeros((20, 20, 3), np.uint8))[1].tobytes()
+    client, _ = make_client(tmp_path, camera=FakeCamera(jpeg), identifier=lambda j, o: MATCH)
+    obs_id = client.post('/api/identify').get_json()['observation']['id']
+
+    assert client.get('/inaturalist.zip').status_code == 404       # nothing checked yet
+    r = client.post('/api/review', data={'id': obs_id, 'reviewed': 'yes'})
+    assert r.get_json()['observation']['reviewed'] == 'yes'
+    assert client.get('/api/status').get_json()['checked'] == 1
+
+    r = client.get('/inaturalist.zip')
+    assert r.status_code == 200
+    assert r.headers['X-Marpy-Photos'] == '1'
+    names = zipfile.ZipFile(io.BytesIO(r.data)).namelist()
+    assert 'marpy_00001_Acer_rubrum.jpg' in names
+
+
+def test_review_unknown_observation_is_404(tmp_path):
+    client, _ = make_client(tmp_path)
+    assert client.post('/api/review', data={'id': '99'}).status_code == 404

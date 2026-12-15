@@ -6,10 +6,13 @@ be tested with Flask's test client and fakes (see test/test_web_app.py).
 web_node.py supplies the real camera frames.
 """
 import time
+from datetime import datetime
 
 from flask import Flask, Response, jsonify, request, send_file
 
+from . import inat_export
 from .plantnet import ORGANS, PlantNetError
+from .settings import parse_site_text
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024   # phone photos are usually 2-8 MB
 
@@ -47,8 +50,8 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
     get_status() -> dict
         Extra status fields (camera frame age, ...) for /api/status.
     settings
-        a settings.Settings (camera rotation); get_jpeg applies the rotation.
-        None hides the Rotate button.
+        a settings.Settings (camera rotation, field site); get_jpeg applies the
+        rotation. None hides the Rotate button and the field site card.
     """
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
@@ -56,6 +59,17 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
     def requested_organ():
         organ = (request.form.get('organ') or 'auto').lower()
         return organ if organ in ORGANS else 'auto'
+
+    def site_coords():
+        """Today's field site as (latitude, longitude), or ('', '') if not set.
+        This stands in for a GPS until Marpy has one."""
+        site = settings.site if settings else None
+        return (site['latitude'], site['longitude']) if site else ('', '')
+
+    def add_photo(jpeg, source):
+        lat, lon = site_coords()
+        return store.add_photo(jpeg, source=source, organ=requested_organ(),
+                               latitude=lat, longitude=lon)
 
     def run_identification(row, jpeg):
         if identifier is None:
@@ -103,7 +117,7 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
         if not jpeg:
             return jsonify(error='No camera image yet. Check the camera is plugged in '
                                  'and the camera node is running.'), 503
-        row = store.add_photo(jpeg, source='rover', organ=requested_organ())
+        row = add_photo(jpeg, 'rover')
         return jsonify(run_identification(row, jpeg))
 
     @app.post('/api/upload')
@@ -115,7 +129,7 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
             jpeg = normalize_upload(upload.read())
         except ValueError as e:
             return jsonify(error=str(e)), 400
-        row = store.add_photo(jpeg, source='phone', organ=requested_organ())
+        row = add_photo(jpeg, 'phone')
         return jsonify(run_identification(row, jpeg))
 
     @app.post('/api/retry')
@@ -168,6 +182,53 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
             return jsonify(error='Rotation must be 0, 90, 180 or 270 degrees.'), 400
         return jsonify(rotation=degrees, message=f'Camera picture turned to {degrees}°.')
 
+    @app.post('/api/site')
+    def set_site():
+        """Set today's location from 'text' ("33.7490, -84.3880"), or clear it."""
+        if settings is None:
+            return jsonify(error='Setting a location is not available.'), 404
+        if request.form.get('clear'):
+            settings.clear_site()
+            return jsonify(site=None, message='Location cleared. New photos will have no location.')
+        try:
+            site = settings.set_site(*parse_site_text(request.form.get('text', '')))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        return jsonify(site=site, message=f"Location set to {site['latitude']}, "
+                                          f"{site['longitude']}. New photos will use it.")
+
+    @app.post('/api/review')
+    def review():
+        """A person marks an observation as checked (reviewed=yes) or unchecks it."""
+        obs_id = request.form.get('id', '')
+        value = 'yes' if request.form.get('reviewed', 'yes') == 'yes' else 'no'
+        try:
+            row = store.update(obs_id, reviewed=value)
+        except KeyError:
+            return jsonify(error=f'Observation #{obs_id} was not found.'), 404
+        message = (f"Observation #{row['id']} marked as checked. It will be in the "
+                   "iNaturalist download." if value == 'yes' else
+                   f"Observation #{row['id']} unchecked. It won't be in the iNaturalist download.")
+        return jsonify(observation=row, message=message)
+
+    @app.get('/inaturalist.zip')
+    def inaturalist_zip():
+        rows = store.all()
+        if not any(inat_export.is_checked(r) for r in rows):
+            return jsonify(error='No checked observations yet. Tap "Mark checked" on the '
+                                 'ones a person has looked at, then try again.'), 404
+        try:
+            data, summary = inat_export.build_zip(rows, store.read_photo)
+        except ImportError:
+            return jsonify(error='The rover is missing piexif. On the Pi, run: '
+                                 'sudo apt install python3-piexif'), 500
+        name = f"marpy_inaturalist_{datetime.now():%Y-%m-%d}.zip"
+        return Response(data, mimetype='application/zip', headers={
+            'Content-Disposition': f'attachment; filename="{name}"',
+            'X-Marpy-Photos': str(summary['photos']),
+            'X-Marpy-Without-Location': str(summary['without_location']),
+        })
+
     @app.get('/api/observations')
     def observations():
         try:
@@ -180,7 +241,9 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
     def status():
         info = {'plantnet_ready': identifier is not None,
                 'pending': len(store.pending()),
-                'rotation': settings.rotation if settings else None}
+                'rotation': settings.rotation if settings else None,
+                'site': settings.site if settings else None,
+                'checked': sum(inat_export.is_checked(r) for r in store.all())}
         if get_status:
             info.update(get_status())
         return jsonify(info)
@@ -218,6 +281,7 @@ PAGE_HTML = """<!doctype html>
           --accent:#5dbd85; --accent-fg:#0c1a11; --warn:#e2a95b; --err:#f07d6d; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }   /* .card sets display, which would beat hidden */
 body { margin:0; background:var(--bg); color:var(--fg);
        font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 720px; margin: 0 auto; padding: 12px 16px 48px;
@@ -256,6 +320,12 @@ li img { width:64px; height:64px; object-fit:cover; border-radius:8px; backgroun
 .pill.no_match { color:var(--muted); }
 .pill.identified { color:var(--accent); border-color:var(--accent); }
 .result-photo { width:100%; border-radius:8px; }
+.check { font-size:14px; padding:7px 11px; }
+.check[aria-pressed="true"] { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+li .buttons { display:flex; flex-direction:column; gap:6px; }
+input[type=text] { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--line);
+                   background:var(--bg); color:var(--fg); width:100%; }
+#siteNow.unset { color:var(--warn); }
 </style>
 </head>
 <body>
@@ -292,6 +362,19 @@ li img { width:64px; height:64px; object-fit:cover; border-radius:8px; backgroun
 
   <section class="card" id="result" hidden></section>
 
+  <section class="card" id="siteCard" hidden>
+    <div class="row"><h2>Where is the rover?</h2><span id="siteNow" class="muted"></span></div>
+    <span class="muted">Marpy has no GPS yet, so type today's location once. New photos get it.
+      To find it: in Google Maps, press and hold the spot, then copy the numbers.
+      In Apple Maps, drop a pin and swipe up.</span>
+    <form id="siteForm" class="actions">
+      <input type="text" id="siteText" inputmode="decimal" autocomplete="off"
+             placeholder="33.7490, -84.3880" aria-label="Latitude, longitude">
+      <button type="submit">Set location</button>
+    </form>
+    <button type="button" id="siteClear" hidden>Clear location</button>
+  </section>
+
   <section class="card">
     <div class="row">
       <h2>Recent observations</h2>
@@ -300,6 +383,9 @@ li img { width:64px; height:64px; object-fit:cover; border-radius:8px; backgroun
         <a class="button" href="/observations.csv">Download CSV</a>
       </div>
     </div>
+    <span class="muted">Check each ID yourself (look it up!), then tap <b>Mark checked</b>.
+      Only checked observations go to iNaturalist.</span>
+    <button type="button" id="inat" class="primary">Download for iNaturalist</button>
     <ul id="recent"><li class="muted" style="display:block">No observations yet. Point the camera at a plant and tap Identify.</li></ul>
   </section>
 </main>
@@ -390,6 +476,40 @@ document.addEventListener('click', async e => {
   finally { loadRecent(); loadStatus(); }
 });
 
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-check]'); if (!btn) return;
+  const checked = btn.getAttribute('aria-pressed') === 'true';
+  btn.disabled = true;
+  const fd = new FormData(); fd.append('id', btn.dataset.check); fd.append('reviewed', checked ? 'no' : 'yes');
+  try { say((await post('/api/review', fd)).message); }
+  catch (err) { say(err.message, 'err'); }
+  finally { loadRecent(); loadStatus(); }
+});
+
+$('siteForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const fd = new FormData(); fd.append('text', $('siteText').value);
+  try { say((await post('/api/site', fd)).message); $('siteText').value = ''; }
+  catch (err) { say(err.message, 'err'); }
+  finally { loadStatus(); }
+});
+
+$('siteClear').addEventListener('click', async () => {
+  const fd = new FormData(); fd.append('clear', '1');
+  try { say((await post('/api/site', fd)).message); }
+  catch (err) { say(err.message, 'err'); }
+  finally { loadStatus(); }
+});
+
+// Ask first so a "nothing checked yet" message shows on the page instead of a
+// broken download; then let the browser download the zip normally.
+$('inat').addEventListener('click', async () => {
+  const s = await (await fetch('/api/status')).json().catch(() => ({}));
+  if (!s.checked) { say('No checked observations yet. Tap "Mark checked" on the ones a person has looked at.', 'warn'); return; }
+  say('Preparing ' + s.checked + ' photo(s) for iNaturalist…');
+  window.location.href = '/inaturalist.zip';
+});
+
 async function loadRecent() {
   try {
     const j = await (await fetch('/api/observations?limit=15')).json();
@@ -403,7 +523,11 @@ async function loadRecent() {
       <span class="score">${pct(o.score)}</span></div>
       <div class="muted">${esc(o.common_name)}${o.common_name ? ' · ' : ''}#${esc(o.id)} · ${esc(o.source)} · ${esc(o.time.replace('T', ' '))}
       <span class="pill ${esc(o.status)}">${esc(o.status.replace('_', ' '))}</span></div></div>
-      <button type="button" class="delete" data-delete="${esc(o.id)}" aria-label="Delete observation ${esc(o.id)}">Delete</button></li>`).join('');
+      <div class="buttons">
+        <button type="button" class="check" data-check="${esc(o.id)}" aria-pressed="${o.reviewed === 'yes'}"
+          aria-label="Mark observation ${esc(o.id)} as checked">${o.reviewed === 'yes' ? 'Checked ✓' : 'Mark checked'}</button>
+        <button type="button" class="delete" data-delete="${esc(o.id)}" aria-label="Delete observation ${esc(o.id)}">Delete</button>
+      </div></li>`).join('');
   } catch (e) { /* keep the old list */ }
 }
 
@@ -415,6 +539,12 @@ async function loadStatus() {
     parts.push(s.plantnet_ready ? 'Pl@ntNet ready' : 'No Pl@ntNet key');
     if (s.pending) parts.push(s.pending + ' waiting');
     if (s.rotation != null) { $('rotate').hidden = false; $('rotation').textContent = s.rotation + '°'; }
+    if ('site' in s && s.rotation != null) {
+      $('siteCard').hidden = false;
+      $('siteNow').textContent = s.site ? s.site.latitude + ', ' + s.site.longitude : 'Not set';
+      $('siteNow').className = s.site ? 'muted' : 'unset';
+      $('siteClear').hidden = !s.site;
+    }
     $('status').textContent = parts.join(' · ');
   } catch (e) { $('status').textContent = 'Rover not reachable'; }
 }
