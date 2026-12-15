@@ -50,7 +50,8 @@ def test_add_exif_without_location_has_no_gps():
 def test_zip_has_only_checked_observations():
     rows = [row(1), row(2, reviewed='no'), row(3, lat='', lon='', name='')]
     data, summary = inat_export.build_zip(rows, lambda path: real_jpeg())
-    assert summary == {'photos': 2, 'without_location': 1, 'missing_photos': 0}
+    assert summary == {'photos': 2, 'without_location': 1, 'missing_photos': 0,
+                       'already_on_inaturalist': 0}
     zf = zipfile.ZipFile(io.BytesIO(data))
     assert sorted(zf.namelist()) == ['HOW_TO_UPLOAD.txt', 'marpy_00001_Acer_rubrum.jpg',
                                      'marpy_00003.jpg', 'marpy_for_inaturalist.csv']
@@ -70,3 +71,17 @@ def test_missing_photo_is_skipped_not_fatal():
 def test_bad_coordinates_count_as_no_location():
     _, summary = inat_export.build_zip([row(1, lat='200', lon='5')], lambda p: real_jpeg())
     assert summary['without_location'] == 1
+
+
+def test_seconds_never_round_up_to_60():
+    for value in (33.99999999, 84.9999999, 0.0000001, 45.5):
+        (d, _), (m, _), (s, hundred) = inat_export._to_dms(value)
+        assert 0 <= m < 60 and 0 <= s / hundred < 60
+        assert d + m / 60 + s / hundred / 3600 == pytest.approx(abs(value), abs=1e-5)
+
+
+def test_zip_skips_observations_already_on_inaturalist():
+    uploaded = dict(row(2), inat_id='5001')
+    data, summary = inat_export.build_zip([row(1), uploaded], lambda p: real_jpeg())
+    assert summary['photos'] == 1 and summary['already_on_inaturalist'] == 1
+    assert 'marpy_00002_Acer_rubrum.jpg' not in zipfile.ZipFile(io.BytesIO(data)).namelist()

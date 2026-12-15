@@ -23,7 +23,6 @@ import io
 import re
 import zipfile
 from datetime import datetime
-from fractions import Fraction
 
 CSV_NAME = 'marpy_for_inaturalist.csv'
 CSV_FIELDS = ['file', 'marpy_id', 'time', 'latitude', 'longitude', 'scientific_name',
@@ -79,11 +78,11 @@ def photo_name(row):
 
 def _to_dms(degrees):
     """Decimal degrees -> EXIF's ((deg,1),(min,1),(sec*100,100)) format."""
-    degrees = abs(degrees)
-    d = int(degrees)
-    m = int((degrees - d) * 60)
-    s = Fraction((degrees - d - m / 60) * 3600).limit_denominator(100)
-    return ((d, 1), (m, 1), (s.numerator, s.denominator))
+    # Work in hundredths of a second, so rounding can never give 60 seconds
+    hundredths = round(abs(degrees) * 360000)
+    d, rest = divmod(hundredths, 360000)
+    m, s = divmod(rest, 6000)
+    return ((d, 1), (m, 1), (s, 100))
 
 
 def add_exif(jpeg_bytes, when=None, latitude=None, longitude=None):
@@ -124,13 +123,17 @@ def add_exif(jpeg_bytes, when=None, latitude=None, longitude=None):
 def build_zip(rows, read_photo):
     """Make the zip described at the top of this file.
 
-    rows: observation rows (dicts from ObservationStore). Only checked ones are used.
+    rows: observation rows (dicts from ObservationStore). Only checked ones are used,
+          and not ones already uploaded automatically (that would make duplicates).
     read_photo(rel_path) -> JPEG bytes
     Returns (zip_bytes, summary) where summary is
         {'photos': 3, 'without_location': 1, 'missing_photos': 0}
     """
-    checked = sorted((r for r in rows if is_checked(r)), key=lambda r: int(r['id']))
-    summary = {'photos': 0, 'without_location': 0, 'missing_photos': 0}
+    checked = sorted((r for r in rows if is_checked(r) and not r.get('inat_id')),
+                     key=lambda r: int(r['id']))
+    summary = {'photos': 0, 'without_location': 0, 'missing_photos': 0,
+               'already_on_inaturalist': sum(1 for r in rows
+                                             if is_checked(r) and r.get('inat_id'))}
     table = io.StringIO()
     writer = csv.DictWriter(table, fieldnames=CSV_FIELDS)
     writer.writeheader()

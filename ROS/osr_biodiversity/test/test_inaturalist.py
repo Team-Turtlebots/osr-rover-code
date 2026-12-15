@@ -2,7 +2,6 @@ import json
 import os
 from datetime import datetime
 
-import pytest
 
 from osr_biodiversity import inaturalist as inat
 from osr_biodiversity.observations import ObservationStore
@@ -160,3 +159,34 @@ def test_sign_in_code_expires_after_23_hours(tmp_path):
 def test_clean_token_accepts_the_page_json():
     assert inat.clean_token('{"api_token":"abc.def.ghi"}') == 'abc.def.ghi'
     assert inat.clean_token('  abc.def.ghi \n') == 'abc.def.ghi'
+
+
+def test_missing_photo_is_noted_and_later_rows_still_upload(tmp_path):
+    store, _, fake, uploader = setup(tmp_path)
+    broken = add_checked(store)
+    os.remove(store.photo_path(broken['photo']))
+    good = add_checked(store)
+    result = uploader.upload_waiting()
+    assert result['uploaded'] == 1
+    assert store.get(broken['id'])['inat_note'] == inat.NOTE_PHOTO_MISSING
+    assert store.get(good['id'])['inat_id']
+
+
+def test_rows_needing_a_person_are_not_retried_every_minute(tmp_path):
+    store, _, fake, uploader = setup(tmp_path)
+    add_checked(store, lat='', lon='')
+    uploader.upload_waiting()
+    assert uploader.waiting() == []
+    assert uploader.upload_waiting()['message'] == 'Nothing is waiting to upload.'
+
+
+def test_bad_score_does_not_crash():
+    row = {'id': '1', 'time': '2026-12-05T10:30:00', 'latitude': '1', 'longitude': '2',
+           'scientific_name': 'Acer rubrum', 'score': 'oops'}
+    assert 'Pl@ntNet suggested Acer rubrum,' in inat.observation_fields(row, None)['description']
+
+
+def test_broken_token_file_counts_as_signed_out(tmp_path):
+    (tmp_path / 'token').write_text('{"token": "x", "saved_at": "not a time"}')
+    s = inat.SignIn(tmp_path / 'token')
+    assert s.token is None and s.status() == {'signed_in': False}

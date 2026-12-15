@@ -115,7 +115,7 @@ def test_status(tmp_path):
     client, _ = make_client(tmp_path, identifier=None)
     s = client.get('/api/status').get_json()
     assert s == {'plantnet_ready': False, 'pending': 0, 'rotation': 0, 'camera_ok': True,
-                 'site': None, 'checked': 0}
+                 'site': None, 'checked': 0, 'zip_ready': 0}
 
 
 def test_delete_observation(tmp_path):
@@ -206,3 +206,5 @@ def test_inat_sign_in_then_checked_observation_uploads(tmp_path):
     assert row['inat_url'] == 'https://www.inaturalist.org/observations/5001'
     assert row['cultivated'] == 'yes'
     assert client.get('/api/status').get_json()['inat']['waiting'] == 0
+    assert client.get('/api/status').get_json()['zip_ready'] == 0      # no duplicate via zip
+    assert client.get('/inaturalist.zip').status_code == 404

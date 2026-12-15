@@ -36,6 +36,11 @@ PAUSE_BETWEEN_CALLS_S = 1.0           # iNaturalist asks apps not to hammer the 
 GEOPRIVACY = ('open', 'obscured', 'private')
 
 NOTE_PHOTO_PENDING = 'iNaturalist: photo not uploaded yet'
+NOTE_NEEDS_LOCATION = ('Needs a location before it can go to iNaturalist. '
+                       'Use the zip and set it on the map.')
+NOTE_PHOTO_MISSING = 'The photo file is missing on the rover, so it can\'t be uploaded.'
+# Rows with a note starting like this wait for a person: uncheck and check to retry.
+NEEDS_A_PERSON = ('iNaturalist refused', NOTE_NEEDS_LOCATION, NOTE_PHOTO_MISSING)
 
 
 class INatError(Exception):
@@ -75,21 +80,28 @@ class SignIn:
         except (OSError, ValueError, AttributeError):
             pass
 
+    def _valid_data(self):
+        with self._lock:
+            data = self._data
+        try:
+            if data and self._clock() - float(data['saved_at']) <= TOKEN_LIFETIME_S:
+                return data
+        except (TypeError, ValueError):
+            pass
+        return None
+
     @property
     def token(self):
         """The code, or None if there is none or it's too old."""
-        with self._lock:
-            data = self._data
-        if not data or self._clock() - data['saved_at'] > TOKEN_LIFETIME_S:
-            return None
-        return data['token']
+        data = self._valid_data()
+        return data['token'] if data else None
 
     def status(self):
-        token = self.token
-        if not token:
+        data = self._valid_data()
+        if not data:
             return {'signed_in': False}
-        expires = datetime.fromtimestamp(self._data['saved_at'] + TOKEN_LIFETIME_S)
-        return {'signed_in': True, 'login': self._data.get('login', ''),
+        expires = datetime.fromtimestamp(float(data['saved_at']) + TOKEN_LIFETIME_S)
+        return {'signed_in': True, 'login': data.get('login', ''),
                 'expires': expires.isoformat(timespec='minutes')}
 
     def save(self, token, login):
@@ -208,9 +220,11 @@ class Client:
 def observation_fields(row, taxon_id, geoprivacy='obscured'):
     """What we send to iNaturalist for one row of observations.csv."""
     when = row.get('time', '').replace('T', ' ')
-    score = row.get('score', '')
-    how = (f"Pl@ntNet suggested {row['scientific_name']}"
-           + (f' ({round(float(score) * 100)}%)' if score else '')
+    try:
+        percent = f" ({round(float(row.get('score', '')) * 100)}%)"
+    except ValueError:
+        percent = ''
+    how = (f"Pl@ntNet suggested {row['scientific_name']}" + percent
            + ', and a team member checked it.') if row.get('scientific_name') else \
         'A team member checked this photo.'
     fields = {
@@ -248,7 +262,7 @@ def waiting_rows(rows):
             continue
         if r.get('inat_id') and r.get('inat_note') != NOTE_PHOTO_PENDING:
             continue                                    # already done
-        if r.get('inat_note', '').startswith('iNaturalist refused'):
+        if r.get('inat_note', '').startswith(NEEDS_A_PERSON):
             continue                                    # needs a person: uncheck + check
         out.append(r)
     return out
@@ -292,12 +306,17 @@ class Uploader:
         uploaded = skipped = 0
         for row in waiting:
             if not has_location(row):
-                self.store.update(row['id'], inat_note='Needs a location before it can go to '
-                                  'iNaturalist. Use the zip and set it on the map.')
+                self.store.update(row['id'], inat_note=NOTE_NEEDS_LOCATION)
                 skipped += 1
                 continue
             try:
-                self._upload_one(client, row)
+                photo = self.store.read_photo(row['photo'])
+            except (OSError, ValueError):
+                self.store.update(row['id'], inat_note=NOTE_PHOTO_MISSING)
+                skipped += 1
+                continue
+            try:
+                self._upload_one(client, row, photo)
                 uploaded += 1
             except SignInExpired as e:
                 self.sign_in.forget()
@@ -315,8 +334,7 @@ class Uploader:
             msg += f' {skipped} need attention: see the note on each.'
         return self._done(uploaded, left, msg)
 
-    def _upload_one(self, client, row):
-        photo = self.store.read_photo(row['photo'])
+    def _upload_one(self, client, row, photo):
         inat_id = row.get('inat_id')
         if not inat_id:
             taxon = client.taxon_id(row.get('scientific_name', ''))

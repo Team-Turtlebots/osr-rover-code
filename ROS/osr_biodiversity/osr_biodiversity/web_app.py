@@ -281,6 +281,9 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
         if not any(inat_export.is_checked(r) for r in rows):
             return jsonify(error='No checked observations yet. Tap "Mark checked" on the '
                                  'ones a person has looked at, then try again.'), 404
+        if not any(inat_export.is_checked(r) and not r.get('inat_id') for r in rows):
+            return jsonify(error='Every checked observation is already on iNaturalist. '
+                                 'Nothing to download.'), 404
         try:
             data, summary = inat_export.build_zip(rows, store.read_photo)
         except ImportError:
@@ -291,6 +294,7 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
             'Content-Disposition': f'attachment; filename="{name}"',
             'X-Marpy-Photos': str(summary['photos']),
             'X-Marpy-Without-Location': str(summary['without_location']),
+            'X-Marpy-Already-Uploaded': str(summary['already_on_inaturalist']),
         })
 
     @app.get('/api/observations')
@@ -310,7 +314,9 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
                 'pending': len(store.pending()),
                 'rotation': settings.rotation if settings else None,
                 'site': settings.site if settings else None,
-                'checked': sum(inat_export.is_checked(r) for r in store.all())}
+                'checked': sum(inat_export.is_checked(r) for r in store.all()),
+                'zip_ready': sum(inat_export.is_checked(r) and not r.get('inat_id')
+                                 for r in store.all())}
         if uploader is not None:
             info['inat'] = dict(uploader.sign_in.status(), waiting=len(uploader.waiting()),
                                 last_message=uploader.last_message)
@@ -640,7 +646,8 @@ $('siteClear').addEventListener('click', async () => {
 $('inat').addEventListener('click', async () => {
   const s = await (await fetch('/api/status')).json().catch(() => ({}));
   if (!s.checked) { say('No checked observations yet. Tap "Mark checked" on the ones a person has looked at.', 'warn'); return; }
-  say('Preparing ' + s.checked + ' photo(s) for iNaturalist…');
+  if (!s.zip_ready) { say('Every checked observation is already on iNaturalist. Nothing to download.'); return; }
+  say('Preparing ' + s.zip_ready + ' photo(s) for iNaturalist…');
   window.location.href = '/inaturalist.zip';
 });
 
