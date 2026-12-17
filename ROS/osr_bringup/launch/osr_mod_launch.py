@@ -68,7 +68,7 @@ def generate_launch_description():
         output='screen',
         emulate_tty=True,
         respawn=True,
-        parameters=[{'centered_pulse_widths': [148, 156, 156, 143]}]
+        parameters=[{'centered_pulse_widths': [148, 158, 157, 143]}]
     )
 
     ld.add_action(pca_9685_interface_node)
