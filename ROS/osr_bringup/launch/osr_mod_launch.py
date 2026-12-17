@@ -125,6 +125,7 @@ def generate_launch_description():
             respawn=True,
             parameters=[
                 {"autorepeat_rate": 5.0},
+                {"deadzone": 0.1},  # stock 0.05. Small stick tilts count as 0, so a slight forward tilt doesn't cancel spin-in-place
                 {"device_id": 0},  # This might be different on your computer. Run `ls -l /dev/input/event*`. If you have event1, put 1.
             ]        
         )
