@@ -22,7 +22,7 @@ FIELDS = [
     'id',               # 1, 2, 3, ...
     'time',             # local time the photo was taken, ISO 8601
     'photo',            # path relative to data_dir, e.g. 2026-12-05/img_00001.jpg
-    'source',           # 'rover' (Identify button), 'auto' (taken by itself) or 'phone'
+    'source',           # 'rover' (rover camera) or 'phone' (uploaded from a phone)
     'organ',            # plant part sent to Pl@ntNet: auto, leaf, flower, fruit, bark
     'status',           # pending, identified, no_match
     'scientific_name',  # top match
@@ -73,8 +73,6 @@ class ObservationStore:
             os.makedirs(os.path.dirname(abs_path), exist_ok=True)
             with open(abs_path, 'wb') as f:
                 f.write(jpeg_bytes)
-                f.flush()
-                os.fsync(f.fileno())      # really on the card, in case the power is cut
 
             row = {field: '' for field in FIELDS}
             row.update({
@@ -213,6 +211,4 @@ class ObservationStore:
             writer = csv.DictWriter(f, fieldnames=FIELDS, extrasaction='ignore')
             writer.writeheader()
             writer.writerows(rows)
-            f.flush()
-            os.fsync(f.fileno())
         os.replace(tmp_path, path)

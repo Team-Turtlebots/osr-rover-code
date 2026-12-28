@@ -208,35 +208,3 @@ def test_inat_sign_in_then_checked_observation_uploads(tmp_path):
     assert client.get('/api/status').get_json()['inat']['waiting'] == 0
     assert client.get('/api/status').get_json()['zip_ready'] == 0      # no duplicate via zip
     assert client.get('/inaturalist.zip').status_code == 404
-
-
-def test_snapshot_is_small_unless_full_is_asked_for(tmp_path):
-    asked = []
-
-    def camera(max_width=None, quality=None):
-        asked.append(max_width)
-        return b'jpeg'
-
-    client, store = make_client(tmp_path, camera=camera)
-    assert client.get('/snapshot.jpg').status_code == 200
-    assert client.get('/snapshot.jpg?full=1').data == b'jpeg'
-    assert asked == [640, None]
-    assert store.all() == []      # looking doesn't save anything on the rover
-
-
-def test_auto_photos_can_be_turned_on_and_listed(tmp_path):
-    from osr_biodiversity.auto_photos import AutoCapture
-    store = ObservationStore(tmp_path)
-    settings = Settings(tmp_path)
-    capture = AutoCapture(FakeCamera(), store, settings)
-    client = create_app(FakeCamera(), store, settings=settings, auto_capture=capture).test_client()
-    assert client.get('/api/status').get_json()['auto']['every_s'] == 0
-    assert client.post('/api/auto', data={'seconds': '30'}).get_json()['every_s'] == 30
-    assert client.post('/api/auto', data={'seconds': '1'}).status_code == 400
-    assert client.get('/api/status').get_json()['auto']['every_s'] == 30
-    capture.step()
-    client.post('/api/identify')
-    rows = client.get('/api/observations?source=auto').get_json()['observations']
-    assert [r['source'] for r in rows] == ['auto']
-    assert abs(rows[0]['taken_unix'] - datetime.now().timestamp()) < 60
-    assert len(client.get('/api/observations').get_json()['observations']) == 2

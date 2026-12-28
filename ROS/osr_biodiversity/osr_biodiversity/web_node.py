@@ -13,7 +13,6 @@ Parameters (defaults in config/biodiversity_params.yaml):
     plantnet_key_file   file holding the Pl@ntNet API key (never put the key in the repo)
     plantnet_lang       language for common names, e.g. en
     plantnet_project    Pl@ntNet flora; 'all' covers every region
-    auto_identify_period_s  how often to try to identify waiting photos
     inat_token_file     where the pasted iNaturalist sign-in code is kept (24 h)
     inat_geoprivacy     obscured, open or private: how exact the public location is
     inat_upload_period_s  how often checked observations are uploaded
@@ -27,7 +26,6 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
-from .auto_photos import AutoCapture, WaitingPhotos
 from .image_utils import ros_image_to_bgr, rotate_bgr
 from .inaturalist import AutoUpload, SignIn, Uploader
 from .observations import ObservationStore
@@ -53,7 +51,6 @@ class BiodiversityWebNode(Node):
         key_file = p('plantnet_key_file', '~/.config/osr_biodiversity/plantnet_key').value
         lang = p('plantnet_lang', 'en').value
         project = p('plantnet_project', 'all').value
-        identify_period = p('auto_identify_period_s', 60.0).value
         inat_token_file = p('inat_token_file', '~/.config/osr_biodiversity/inat_token').value
         inat_geoprivacy = p('inat_geoprivacy', 'obscured').value
         inat_period = p('inat_upload_period_s', 60.0).value
@@ -81,18 +78,9 @@ class BiodiversityWebNode(Node):
                                       log=self.get_logger().info)
         self.auto_upload.start()
 
-        # Work without a phone: take photos on a timer, identify them when there is internet.
-        self.auto_capture = AutoCapture(self.latest_jpeg, self.store, self.settings,
-                                        log=self.get_logger().warn)
-        self.auto_capture.start()
-        self.waiting_photos = WaitingPhotos(self.store, identifier, period_s=identify_period,
-                                            log=self.get_logger().info)
-        self.waiting_photos.start()
-
         app = create_app(self.latest_jpeg, self.store, identifier=identifier,
                          get_status=self.status, settings=self.settings,
-                         uploader=self.uploader, auto_capture=self.auto_capture,
-                         waiting_photos=self.waiting_photos,
+                         uploader=self.uploader,
                          stream_width=stream_width,
                          stream_fps=stream_fps)
         self._server = threading.Thread(

@@ -18,14 +18,7 @@ ORGANS = ('auto', 'leaf', 'flower', 'fruit', 'bark')
 
 class PlantNetError(Exception):
     """Identification failed in a way the user should hear about (no internet,
-    bad API key, quota used up). The photo stays 'pending' so it can be retried.
-
-    wait_s: how long to wait before trying any photo again, or None if only this
-    photo is the problem and the next one may work."""
-
-    def __init__(self, message, wait_s=60):
-        super().__init__(message)
-        self.wait_s = wait_s
+    bad API key, quota used up). The photo stays 'pending' so it can be retried."""
 
 
 def load_api_key(path):
@@ -86,14 +79,11 @@ def identify(jpeg_bytes, organ, api_key, lang='en', project='all', timeout=20.0,
     if status == 404:          # Pl@ntNet answers 404 when no species matches
         return []
     if status in (401, 403):
-        raise PlantNetError('Pl@ntNet rejected the API key. Check the key file on the rover.',
-                            wait_s=3600)
+        raise PlantNetError('Pl@ntNet rejected the API key. Check the key file on the rover.')
     if status == 429:
-        raise PlantNetError("Pl@ntNet's daily identification limit is used up. Try again tomorrow.",
-                            wait_s=3600)
+        raise PlantNetError("Pl@ntNet's daily identification limit is used up. Try again tomorrow.")
     if status >= 400:
-        raise PlantNetError(f'Pl@ntNet returned an error (HTTP {status}).',
-                            wait_s=300 if status >= 500 else None)
+        raise PlantNetError(f'Pl@ntNet returned an error (HTTP {status}).')
     try:
         return parse_response(response.json())
     except ValueError as e:

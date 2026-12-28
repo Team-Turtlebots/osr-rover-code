@@ -6,7 +6,6 @@ Settings:
 - site: where the rover is working today (latitude, longitude), typed in on the
   phone page. Marpy has no GPS yet, so new observations get this location.
   None means "not set".
-- auto_photo_s: take a photo by itself every this many seconds; 0 means off.
 No ROS imports, so it can be unit-tested without ROS.
 """
 import json
@@ -14,7 +13,6 @@ import os
 import threading
 
 ROTATIONS = (0, 90, 180, 270)
-AUTO_PHOTO_MIN_S, AUTO_PHOTO_MAX_S = 5, 3600
 
 
 class Settings:
@@ -22,13 +20,12 @@ class Settings:
     def __init__(self, data_dir):
         self.path = os.path.join(os.path.expanduser(data_dir), 'settings.json')
         self._lock = threading.Lock()
-        self._values = {'rotation': 0, 'site': None, 'auto_photo_s': 0}
+        self._values = {'rotation': 0, 'site': None}
         try:
             with open(self.path, encoding='utf-8') as f:
                 saved = json.load(f)
             if saved.get('rotation') in ROTATIONS:
                 self._values['rotation'] = saved['rotation']
-            self._values['auto_photo_s'] = check_auto_photo(saved.get('auto_photo_s', 0))
             site = saved.get('site')
             if site:
                 self._values['site'] = check_site(site['latitude'], site['longitude'])
@@ -67,18 +64,6 @@ class Settings:
             self._values['site'] = None
             self._save()
 
-    @property
-    def auto_photo_s(self):
-        return self._values['auto_photo_s']
-
-    def set_auto_photo(self, seconds):
-        """Take a photo every this many seconds; 0 turns it off."""
-        seconds = check_auto_photo(seconds)
-        with self._lock:
-            self._values['auto_photo_s'] = seconds
-            self._save()
-        return seconds
-
     def _save(self):
         # call with the lock held; write a temp file then rename, so a crash never
         # leaves half a file
@@ -87,17 +72,6 @@ class Settings:
         with open(tmp_path, 'w', encoding='utf-8') as f:
             json.dump(self._values, f)
         os.replace(tmp_path, self.path)
-
-
-def check_auto_photo(seconds):
-    """Seconds between automatic photos as a whole number, or raise ValueError."""
-    try:
-        seconds = int(seconds)
-    except (TypeError, ValueError):
-        raise ValueError('Choose how many seconds between photos.')
-    if seconds != 0 and not AUTO_PHOTO_MIN_S <= seconds <= AUTO_PHOTO_MAX_S:
-        raise ValueError(f'Choose {AUTO_PHOTO_MIN_S} to {AUTO_PHOTO_MAX_S} seconds, or 0 for off.')
-    return seconds
 
 
 def check_site(latitude, longitude):

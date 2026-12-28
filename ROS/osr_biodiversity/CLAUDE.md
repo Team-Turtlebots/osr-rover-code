@@ -47,7 +47,6 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
                                                                ├─ settings.py     settings.json (camera rotation, field site)
                                                                ├─ inat_export.py  zip of checked photos for iNaturalist
                                                                ├─ inaturalist.py  automatic upload of checked rows (+ background thread)
-                                                               ├─ auto_photos.py  photos on a timer + identify pending ones (background threads)
                                                                └─ image_utils.py  sensor_msgs/Image → BGR numpy
 ```
 
@@ -56,7 +55,7 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
   the driving nodes: **an exception in this launch file stops the driving too**. Camera problems
   must return a `LogInfo` warning and skip the camera, never raise. Every source is remapped to
   `image_topic` (default `/camera/image_raw`), so swapping cameras never touches the web node.
-- `auto_photos.py`, `observations.py`, `plantnet.py`, `image_utils.py`, `settings.py`, `inat_export.py`, `inaturalist.py`, `web_app.py` have **no ROS imports** and
+- `observations.py`, `plantnet.py`, `image_utils.py`, `settings.py`, `inat_export.py`, `inaturalist.py`, `web_app.py` have **no ROS imports** and
   are unit-tested. Keep it that way: put ROS glue only in `web_node.py`.
 - `web_app.create_app()` takes callables (`get_jpeg`, `identifier`, `get_status`,
   `normalize_upload`) so tests use fakes. Add new features the same way.
@@ -99,8 +98,7 @@ the Pi yet. Next, roughly in order:
    phone upload, CSV. Later, the same with the C920x on `camera:=usb`.
 2. Confirm the Pl@ntNet API call against the real service.
 3. ~~Add it to `osr_mod_launch.py`~~ done 2026-12-01 (`enable_biodiversity`, `biodiversity_camera`).
-4. ~~Save a photo every N seconds~~ draft 2026-12-25: `auto_photos.py`, turned on from the page. marpy-web
-   copies these photos through `/api/observations?source=auto`. Not yet tried on the Pi.
+4. `capture_node`: save a photo every N seconds while driving.
 5. GPS (`/fix` from a USB GPS) into `latitude`/`longitude`.
 6. Animals: run MegaDetector + SpeciesNet on a laptop over saved photos; import results.
 7. ~~iNaturalist sharing~~ draft 2026-12-15: field-site location (stand-in for GPS), "Mark checked",
