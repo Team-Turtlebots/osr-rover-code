@@ -224,7 +224,8 @@ def observation_fields(row, taxon_id, geoprivacy='obscured'):
         percent = f" ({round(float(row.get('score', '')) * 100)}%)"
     except ValueError:
         percent = ''
-    how = (f"Pl@ntNet suggested {row['scientific_name']}" + percent
+    service = 'Animal Detect' if row.get('kind') == 'animal' else 'Pl@ntNet'
+    how = (f"{service} suggested {row['scientific_name']}" + percent
            + ', and a team member checked it.') if row.get('scientific_name') else \
         'A team member checked this photo.'
     fields = {

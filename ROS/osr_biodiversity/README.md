@@ -6,6 +6,7 @@ This package turns the rover's camera into a field station you use from a phone:
 - **Live view** of the rover camera in the phone's browser
 - **Identify** a plant from the rover camera, or from a photo taken with the phone, using the
   [Pl@ntNet](https://my.plantnet.org) API
+- **Identify an animal** the same way, using the [Animal Detect](https://www.animaldetect.com/detection-api) API
 - **Observation log**: every photo is saved on the rover with a row in `observations.csv`
   (time, species, confidence, plant part, reviewed yes/no)
 
@@ -59,6 +60,23 @@ chmod 600 ~/.config/osr_biodiversity/plantnet_key
 Without a key everything still works, but photos are saved as **pending**. Tap
 **Retry waiting** after adding the key.
 
+**Animal Detect API key (for animals).** An adult makes an account at
+https://www.animaldetect.com and creates a key on its Developer page. Save it on the Pi:
+
+```bash
+nano ~/.config/osr_biodiversity/animaldetect_key      # paste the key (starts with sk_), save
+chmod 600 ~/.config/osr_biodiversity/animaldetect_key
+```
+
+Restart the page after adding either key. Good to know about Animal Detect:
+- The first 100 photos each month are free. More needs a payment card on the account.
+- It is made for wildlife cameras: mammals and birds work best. Its docs don't mention insects.
+- It may name a group ("canine family") when it isn't sure of the species.
+- Photos are sent to the company and may be kept for up to 12 months. By default it may also use
+  them to improve its AI; the account owner can turn that off. Keep people out of the photos.
+- Set `animaldetect_country` (e.g. `USA`) in `config/biodiversity_params.yaml` so it only
+  suggests animals that live there.
+
 ## Run it
 
 1. Start the camera and the page. Use the line for your camera:
@@ -105,7 +123,7 @@ which is right when only one is plugged in. The device is looked up once, at sta
 restart the launch after swapping webcams. Other USB settings: `image_width` (`1920`), `image_height` (`1080`), and `framerate`
 (`10.0`).
 
-Identify needs internet (Pl@ntNet runs online). In the field, the Pi joins the phone's
+Identify needs internet (Pl@ntNet and Animal Detect run online). In the field, the Pi joins the phone's
 hotspot, and the hotspot provides the internet.
 
 ## Using the page
@@ -113,6 +131,7 @@ hotspot, and the hotspot provides the internet.
 | Control | What it does |
 |---|---|
 | **Rotate ↻** | Turns the camera picture 90° clockwise per tap, for a camera mounted sideways or upside down. Applies to the live view and saved photos, and is remembered after a restart |
+| **Plant / Animal** | Chooses who identifies the photo: Pl@ntNet for plants, Animal Detect for animals |
 | Plant part chips | Tell Pl@ntNet what's in the photo (leaf, flower, fruit, bark). "Not sure" sends `auto`. |
 | **Identify from rover** | Saves the current full-resolution camera frame and identifies it |
 | **Use phone photo** | Opens the phone camera; the photo is saved on the rover and identified |
@@ -122,7 +141,7 @@ hotspot, and the hotspot provides the internet.
 | **Download CSV** | The whole observation log |
 | **Where is the rover?** | Paste today's location (latitude, longitude) from a map app. Marpy has no GPS yet, so new photos get this location. Remembered after a restart |
 | **Mark checked** | A person has checked the ID (sets `reviewed` to `yes`). Tap again to uncheck |
-| **Wild / Planted** | Tap to say people planted it (garden, pot, flower bed). iNaturalist calls this "captive / cultivated" |
+| **Wild / Planted** | Tap to say people planted it (garden, pot, flower bed). For animals it says **Captive** (pet, zoo, farm). iNaturalist calls this "captive / cultivated" |
 | **iNaturalist: Connect** | Paste the team's iNaturalist sign-in code; checked observations then upload by themselves (see below) |
 | **Download for iNaturalist** | A zip of the checked observations for uploading by hand (see below) |
 
@@ -166,7 +185,7 @@ Good to know:
 
 - one photo per checked observation, named like `marpy_00001_Acer_rubrum.jpg`, with the date
   and location written inside the photo the way a phone camera does
-- `marpy_for_inaturalist.csv` with Pl@ntNet's ID for each photo
+- `marpy_for_inaturalist.csv` with Marpy's ID for each photo
 - `HOW_TO_UPLOAD.txt` with the upload steps
 
 An adult signs in to the team's iNaturalist account, opens
@@ -193,7 +212,7 @@ are never reused.
 
 `observations.csv` columns: `id, time, photo, source, organ, status, scientific_name,
 common_name, score, alternatives, latitude, longitude, reviewed, notes, cultivated, inat_id,
-inat_note`.
+inat_note, kind` (`plant` or `animal`; empty in old rows means plant).
 AI identifications can be wrong, so have a person check them and set `reviewed` to `yes`.
 
 ## Start it with the rover
@@ -246,6 +265,8 @@ python3-requests python3-opencv`.
 | `framerate` type error at launch | Pass a decimal: `framerate:=10.0`, not `10`. |
 | `cv2` import fails mentioning numpy | The venv has its own numpy that doesn't match the system OpenCV. In the venv: `python3 -m pip uninstall numpy`. |
 | "Pl@ntNet rejected the API key" | Check the key file has only the key, no spaces or quotes. |
+| "Animal Detect rejected the API key" | Check the key file has only the key, no spaces or quotes. |
+| Animal Detect's free photos are used up | Wait for next month, or an adult adds billing. Photos stay pending; tap **Retry waiting** later. |
 | "Couldn't reach Pl@ntNet" | No internet. Photos stay pending; tap **Retry waiting** later. |
 | "iNaturalist sign-in code has expired" | Codes last 24 hours. Get a new one from inaturalist.org/users/api_token. |
 | Note "iNaturalist refused it" on an observation | Read the note, fix the problem, then tap **Checked ✓** twice (uncheck, check) to try again. |

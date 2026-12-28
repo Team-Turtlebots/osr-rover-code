@@ -10,6 +10,8 @@ biodiversity_web:
     plantnet_key_file: ~/.config/osr_biodiversity/plantnet_key   # keep the key out of the repo
     plantnet_lang: en
     plantnet_project: all
+    animaldetect_key_file: ~/.config/osr_biodiversity/animaldetect_key   # keep the key out of the repo
+    animaldetect_country: ''      # e.g. USA: only suggest animals that live there. Empty = anywhere
     inat_token_file: ~/.config/osr_biodiversity/inat_token   # pasted sign-in code, lasts 24 h
     inat_geoprivacy: obscured     # obscured (exact spot hidden), open, or private
     inat_upload_period_s: 60.0    # how often to look for checked observations to upload

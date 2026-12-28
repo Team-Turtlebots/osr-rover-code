@@ -13,6 +13,8 @@ Parameters (defaults in config/biodiversity_params.yaml):
     plantnet_key_file   file holding the Pl@ntNet API key (never put the key in the repo)
     plantnet_lang       language for common names, e.g. en
     plantnet_project    Pl@ntNet flora; 'all' covers every region
+    animaldetect_key_file  file holding the Animal Detect API key, for animals
+    animaldetect_country   only suggest animals from this country, e.g. USA; empty = anywhere
     inat_token_file     where the pasted iNaturalist sign-in code is kept (24 h)
     inat_geoprivacy     obscured, open or private: how exact the public location is
     inat_upload_period_s  how often checked observations are uploaded
@@ -26,6 +28,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
+from . import animaldetect
 from .image_utils import ros_image_to_bgr, rotate_bgr
 from .inaturalist import AutoUpload, SignIn, Uploader
 from .observations import ObservationStore
@@ -51,6 +54,9 @@ class BiodiversityWebNode(Node):
         key_file = p('plantnet_key_file', '~/.config/osr_biodiversity/plantnet_key').value
         lang = p('plantnet_lang', 'en').value
         project = p('plantnet_project', 'all').value
+        animal_key_file = p('animaldetect_key_file',
+                            '~/.config/osr_biodiversity/animaldetect_key').value
+        animal_country = p('animaldetect_country', '').value
         inat_token_file = p('inat_token_file', '~/.config/osr_biodiversity/inat_token').value
         inat_geoprivacy = p('inat_geoprivacy', 'obscured').value
         inat_period = p('inat_upload_period_s', 60.0).value
@@ -73,12 +79,23 @@ class BiodiversityWebNode(Node):
                 f'No Pl@ntNet API key in {key_file}. Photos will be saved as "pending" '
                 'and can be identified later with "Retry waiting".')
 
+        animal_key = load_api_key(animal_key_file)
+        if animal_key:
+            animal_identifier = lambda jpeg: animaldetect.identify(jpeg, animal_key,
+                                                                   country=animal_country)
+        else:
+            animal_identifier = None
+            self.get_logger().warn(
+                f'No Animal Detect API key in {animal_key_file}. Animal photos will be saved '
+                'as "pending" and can be identified later with "Retry waiting".')
+
         self.uploader = Uploader(self.store, SignIn(inat_token_file), geoprivacy=inat_geoprivacy)
         self.auto_upload = AutoUpload(self.uploader, period_s=inat_period,
                                       log=self.get_logger().info)
         self.auto_upload.start()
 
         app = create_app(self.latest_jpeg, self.store, identifier=identifier,
+                         animal_identifier=animal_identifier,
                          get_status=self.status, settings=self.settings,
                          uploader=self.uploader,
                          stream_width=stream_width,

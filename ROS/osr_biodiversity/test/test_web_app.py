@@ -114,7 +114,7 @@ def test_observations_photo_and_csv_routes(tmp_path):
 def test_status(tmp_path):
     client, _ = make_client(tmp_path, identifier=None)
     s = client.get('/api/status').get_json()
-    assert s == {'plantnet_ready': False, 'pending': 0, 'rotation': 0, 'camera_ok': True,
+    assert s == {'plantnet_ready': False, 'animals_ready': False, 'pending': 0, 'rotation': 0, 'camera_ok': True,
                  'site': None, 'checked': 0, 'zip_ready': 0}
 
 
@@ -208,3 +208,46 @@ def test_inat_sign_in_then_checked_observation_uploads(tmp_path):
     assert client.get('/api/status').get_json()['inat']['waiting'] == 0
     assert client.get('/api/status').get_json()['zip_ready'] == 0      # no duplicate via zip
     assert client.get('/inaturalist.zip').status_code == 404
+
+
+FOX = [{'scientific_name': 'Vulpes vulpes', 'common_name': 'red fox', 'family': 'Canidae', 'score': 0.9}]
+
+
+def make_animal_client(tmp_path, animal_identifier):
+    store = ObservationStore(tmp_path)
+    app = create_app(FakeCamera(), store, identifier=lambda j, o: MATCH,
+                     animal_identifier=animal_identifier, normalize_upload=lambda d: d)
+    return app.test_client(), store
+
+
+def test_animal_and_plant_go_to_the_right_service(tmp_path):
+    client, _ = make_animal_client(tmp_path, lambda jpeg: FOX)
+    animal = client.post('/api/identify', data={'kind': 'animal', 'organ': 'leaf'}).get_json()
+    assert animal['observation']['scientific_name'] == 'Vulpes vulpes'
+    assert (animal['observation']['kind'], animal['observation']['organ']) == ('animal', '')
+    plant = client.post('/api/identify').get_json()['observation']
+    assert (plant['scientific_name'], plant['kind']) == ('Acer rubrum', 'plant')
+    r = client.post('/api/planted', data={'id': animal['observation']['id'], 'cultivated': 'yes'})
+    assert 'captive' in r.get_json()['message']
+
+
+def test_animal_error_waits_and_retry_still_uses_animal_service(tmp_path):
+    from osr_biodiversity.animaldetect import AnimalDetectError
+    offline = [True]
+
+    def identify_animal(jpeg):
+        if offline[0]:
+            raise AnimalDetectError('no internet')
+        return FOX
+    client, store = make_animal_client(tmp_path, identify_animal)
+    client.post('/api/upload', data={'kind': 'animal', 'photo': (io.BytesIO(b'x'), 'a.jpg')})
+    assert store.pending()[0]['notes'] == 'no internet'
+    offline[0] = False
+    assert client.post('/api/retry').get_json()['still_pending'] == 0
+    assert store.get(1)['scientific_name'] == 'Vulpes vulpes'
+
+
+def test_animal_without_key_stays_pending(tmp_path):
+    client, store = make_animal_client(tmp_path, None)
+    assert 'Animal Detect' in client.post('/api/identify', data={'kind': 'animal'}).get_json()['message']
+    assert len(store.pending()) == 1

@@ -23,7 +23,7 @@ FIELDS = [
     'time',             # local time the photo was taken, ISO 8601
     'photo',            # path relative to data_dir, e.g. 2026-12-05/img_00001.jpg
     'source',           # 'rover' (rover camera) or 'phone' (uploaded from a phone)
-    'organ',            # plant part sent to Pl@ntNet: auto, leaf, flower, fruit, bark
+    'organ',            # plant part sent to Pl@ntNet: auto, leaf, flower, fruit, bark (empty for animals)
     'status',           # pending, identified, no_match
     'scientific_name',  # top match
     'common_name',
@@ -36,6 +36,7 @@ FIELDS = [
     'cultivated',       # 'yes' if people planted it (garden, pot, flower bed)
     'inat_id',          # iNaturalist observation number, once uploaded
     'inat_note',        # why it isn't on iNaturalist yet, if something went wrong
+    'kind',             # 'plant' or 'animal'; empty in old rows, which are all plants
 ]
 
 STATUS_PENDING = 'pending'
@@ -59,7 +60,8 @@ class ObservationStore:
 
     # ---- public API -------------------------------------------------------
 
-    def add_photo(self, jpeg_bytes, source, organ='auto', latitude='', longitude=''):
+    def add_photo(self, jpeg_bytes, source, organ='auto', latitude='', longitude='',
+                  kind='plant'):
         """Save a photo and add a 'pending' row for it. Returns the new row."""
         with self._lock:
             now = self._clock()
@@ -85,6 +87,7 @@ class ObservationStore:
                 'latitude': str(latitude),
                 'longitude': str(longitude),
                 'reviewed': 'no',
+                'kind': kind,
             })
             rows.append(row)
             self._write_rows(rows)
@@ -105,7 +108,7 @@ class ObservationStore:
         raise KeyError(f'no observation with id {obs_id}')
 
     def apply_results(self, obs_id, results):
-        """Record identification results (as returned by plantnet.identify)."""
+        """Record identification results (from plantnet.identify or animaldetect.identify)."""
         if not results:
             return self.update(obs_id, status=STATUS_NO_MATCH, scientific_name='',
                                common_name='', score='', alternatives='', notes='')

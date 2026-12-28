@@ -11,6 +11,7 @@ from datetime import datetime
 from flask import Flask, Response, jsonify, request, send_file
 
 from . import inat_export
+from .animaldetect import AnimalDetectError
 from .inaturalist import Client, INatError, TOKEN_PAGE, clean_token, observation_url
 from .plantnet import ORGANS, PlantNetError
 from .settings import parse_site_text
@@ -41,7 +42,7 @@ def default_normalize_upload(data, max_side=2048, quality=90):
 def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
                stream_width=640, stream_fps=10.0, stream_quality=70,
                normalize_upload=default_normalize_upload, uploader=None,
-               make_client=Client):
+               make_client=Client, animal_identifier=None):
     """
     get_jpeg(max_width=None, quality=None) -> bytes or None
         Latest camera frame as JPEG; None if no frame has arrived yet.
@@ -58,6 +59,8 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
         an inaturalist.Uploader for automatic iNaturalist uploads. None hides
         the iNaturalist card. make_client(token) -> inaturalist.Client (tests
         pass a fake).
+    animal_identifier(jpeg) -> list of matches
+        animaldetect.identify for photos of animals. None means no API key is set up.
     """
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
@@ -74,23 +77,33 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
 
     def add_photo(jpeg, source):
         lat, lon = site_coords()
-        return store.add_photo(jpeg, source=source, organ=requested_organ(),
-                               latitude=lat, longitude=lon)
+        is_animal = request.form.get('kind') == 'animal'
+        return store.add_photo(jpeg, source=source,
+                               organ='' if is_animal else requested_organ(),
+                               latitude=lat, longitude=lon,
+                               kind='animal' if is_animal else 'plant')
 
     def run_identification(row, jpeg):
-        if identifier is None:
+        is_animal = row['kind'] == 'animal'
+        if (animal_identifier if is_animal else identifier) is None:
+            service = 'Animal Detect' if is_animal else 'Pl@ntNet'
             return {'observation': row, 'results': [],
-                    'message': 'Photo saved. No Pl@ntNet API key is set up on the rover, '
+                    'message': f'Photo saved. No {service} API key is set up on the rover, '
                                'so it is waiting to be identified.'}
         try:
-            results = identifier(jpeg, row['organ'])
-        except PlantNetError as e:
+            results = (animal_identifier(jpeg) if is_animal else
+                       identifier(jpeg, row['organ']))
+        except (PlantNetError, AnimalDetectError) as e:
             row = store.update(row['id'], notes=str(e))
             return {'observation': row, 'results': [],
                     'message': f'Photo saved, not identified yet. {e}'}
         row = store.apply_results(row['id'], results)
-        message = ('Identified.' if results else
-                   'No match. Try a closer photo, or choose which plant part is in view.')
+        if results:
+            message = 'Identified.'
+        elif is_animal:
+            message = 'No animal recognized. Try a closer, sharper photo.'
+        else:
+            message = 'No match. Try a closer photo, or choose which plant part is in view.'
         return {'observation': row, 'results': results, 'message': message}
 
     @app.get('/')
@@ -235,7 +248,9 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
             row = store.update(obs_id, cultivated=value)
         except KeyError:
             return jsonify(error=f'Observation #{obs_id} was not found.'), 404
-        message = (f"#{row['id']} marked as planted by people." if value else
+        not_wild = ('captive (a pet, zoo or farm animal)' if row['kind'] == 'animal' else
+                    'planted by people')
+        message = (f"#{row['id']} marked as {not_wild}." if value else
                    f"#{row['id']} marked as wild.")
         if row.get('inat_id'):
             message += ' It is already on iNaturalist, so change it there too.'
@@ -311,6 +326,7 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
     @app.get('/api/status')
     def status():
         info = {'plantnet_ready': identifier is not None,
+                'animals_ready': animal_identifier is not None,
                 'pending': len(store.pending()),
                 'rotation': settings.rotation if settings else None,
                 'site': settings.site if settings else None,
@@ -424,7 +440,14 @@ a { color:var(--accent); }
   </section>
 
   <section class="card">
-    <span class="label">Plant part in view</span>
+    <span class="label">What is it?</span>
+    <div class="organs">
+      <button type="button" data-kind="plant" aria-pressed="true">Plant</button>
+      <button type="button" data-kind="animal" aria-pressed="false">Animal</button>
+    </div>
+    <span id="animalTip" class="muted" hidden>Works best for mammals and birds. Don't disturb the
+      animal, and keep people out of the photo: it is sent to Animal Detect.</span>
+    <span class="label" id="organLabel">Plant part in view</span>
     <div class="organs" id="organs">
       <button type="button" data-organ="auto" aria-pressed="true">Not sure</button>
       <button type="button" data-organ="leaf" aria-pressed="false">Leaf</button>
@@ -490,14 +513,21 @@ a { color:var(--accent); }
     <span class="muted">Check each ID yourself (look it up!), then tap <b>Mark checked</b>.
       Only checked observations go to iNaturalist.</span>
     <button type="button" id="inat" class="primary">Download for iNaturalist</button>
-    <ul id="recent"><li class="muted" style="display:block">No observations yet. Point the camera at a plant and tap Identify.</li></ul>
+    <ul id="recent"><li class="muted" style="display:block">No observations yet. Point the camera at a plant or animal and tap Identify.</li></ul>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = s => (s === '' || s == null) ? '' : Math.round(parseFloat(s) * 100) + '%';
-let organ = 'auto';
+let organ = 'auto', kind = 'plant';
+
+document.querySelectorAll('[data-kind]').forEach(btn => btn.addEventListener('click', () => {
+  kind = btn.dataset.kind;
+  document.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  $('organs').hidden = $('organLabel').hidden = kind === 'animal';
+  $('animalTip').hidden = kind !== 'animal';
+}));
 
 document.querySelectorAll('[data-organ]').forEach(btn => btn.addEventListener('click', () => {
   organ = btn.dataset.organ;
@@ -540,13 +570,13 @@ async function run(button, url, body) {
 }
 
 $('identify').addEventListener('click', () => {
-  const fd = new FormData(); fd.append('organ', organ);
+  const fd = new FormData(); fd.append('organ', organ); fd.append('kind', kind);
   run($('identify'), '/api/identify', fd);
 });
 
 $('upload').addEventListener('change', () => {
   const file = $('upload').files[0]; if (!file) return;
-  const fd = new FormData(); fd.append('organ', organ); fd.append('photo', file);
+  const fd = new FormData(); fd.append('organ', organ); fd.append('kind', kind); fd.append('photo', file);
   run($('identify'), '/api/upload', fd);
   $('upload').value = '';
 });
@@ -655,7 +685,7 @@ async function loadRecent() {
   try {
     const j = await (await fetch('/api/observations?limit=15')).json();
     if (!j.observations.length) {
-      $('recent').innerHTML = '<li class="muted" style="display:block">No observations yet. Point the camera at a plant and tap Identify.</li>';
+      $('recent').innerHTML = '<li class="muted" style="display:block">No observations yet. Point the camera at a plant or animal and tap Identify.</li>';
       return;
     }
     $('recent').innerHTML = j.observations.map(o => `
@@ -670,7 +700,7 @@ async function loadRecent() {
         <button type="button" class="check" data-check="${esc(o.id)}" aria-pressed="${o.reviewed === 'yes'}"
           aria-label="Mark observation ${esc(o.id)} as checked">${o.reviewed === 'yes' ? 'Checked ✓' : 'Mark checked'}</button>
         <button type="button" class="check" data-planted="${esc(o.id)}" aria-pressed="${o.cultivated === 'yes'}"
-          aria-label="Planted by people? Observation ${esc(o.id)}">${o.cultivated === 'yes' ? 'Planted' : 'Wild'}</button>
+          aria-label="${o.kind === 'animal' ? 'Pet, zoo or farm animal' : 'Planted by people'}? Observation ${esc(o.id)}">${o.cultivated === 'yes' ? (o.kind === 'animal' ? 'Captive' : 'Planted') : 'Wild'}</button>
         <button type="button" class="delete" data-delete="${esc(o.id)}" aria-label="Delete observation ${esc(o.id)}">Delete</button>
       </div></li>`).join('');
   } catch (e) { /* keep the old list */ }
@@ -682,6 +712,7 @@ async function loadStatus() {
     const parts = [];
     parts.push(s.camera_ok ? 'Camera live' : 'No camera image');
     parts.push(s.plantnet_ready ? 'Pl@ntNet ready' : 'No Pl@ntNet key');
+    parts.push(s.animals_ready ? 'Animal Detect ready' : 'No Animal Detect key');
     if (s.pending) parts.push(s.pending + ' waiting');
     if (s.rotation != null) { $('rotate').hidden = false; $('rotation').textContent = s.rotation + '°'; }
     if ('site' in s && s.rotation != null) {

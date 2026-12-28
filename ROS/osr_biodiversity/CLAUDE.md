@@ -43,6 +43,7 @@ Guidance for working in this package. See `README.md` for setup and usage.
 camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node (rclpy + Flask thread, port 8000)
                                                                ├─ web_app.py      routes + phone page (HTML/JS inline)
                                                                ├─ plantnet.py     Pl@ntNet API client
+                                                               ├─ animaldetect.py Animal Detect API client (animals)
                                                                ├─ observations.py photos + observations.csv
                                                                ├─ settings.py     settings.json (camera rotation, field site)
                                                                ├─ inat_export.py  zip of checked photos for iNaturalist
@@ -55,7 +56,7 @@ camera_ros / usb_cam / image_publisher ──/camera/image_raw──► web_node
   the driving nodes: **an exception in this launch file stops the driving too**. Camera problems
   must return a `LogInfo` warning and skip the camera, never raise. Every source is remapped to
   `image_topic` (default `/camera/image_raw`), so swapping cameras never touches the web node.
-- `observations.py`, `plantnet.py`, `image_utils.py`, `settings.py`, `inat_export.py`, `inaturalist.py`, `web_app.py` have **no ROS imports** and
+- `observations.py`, `plantnet.py`, `animaldetect.py`, `image_utils.py`, `settings.py`, `inat_export.py`, `inaturalist.py`, `web_app.py` have **no ROS imports** and
   are unit-tested. Keep it that way: put ROS glue only in `web_node.py`.
 - `web_app.create_app()` takes callables (`get_jpeg`, `identifier`, `get_status`,
   `normalize_upload`) so tests use fakes. Add new features the same way.
@@ -100,7 +101,9 @@ the Pi yet. Next, roughly in order:
 3. ~~Add it to `osr_mod_launch.py`~~ done 2026-12-01 (`enable_biodiversity`, `biodiversity_camera`).
 4. `capture_node`: save a photo every N seconds while driving.
 5. GPS (`/fix` from a USB GPS) into `latitude`/`longitude`.
-6. Animals: run MegaDetector + SpeciesNet on a laptop over saved photos; import results.
+6. ~~Animals~~ draft 2026-12-28: Plant / Animal switch; animals go to the Animal Detect API
+   (`animaldetect.py`, written from https://www.animaldetect.com/doc/api/detect). Not yet tried
+   against the real API.
 7. ~~iNaturalist sharing~~ draft 2026-12-15: field-site location (stand-in for GPS), "Mark checked",
    and a "Download for iNaturalist" zip (`inat_export.py`, photos with EXIF date + GPS for manual
    upload). Automatic upload (`inaturalist.py`): an adult pastes a 24 h JWT from

@@ -6,7 +6,7 @@ rover). Instead, this makes a zip file with:
     marpy_00001_Acer_rubrum.jpg   one photo per checked observation, with the date and
     marpy_00002_...jpg            location written inside the photo (EXIF), the way a
                                   phone camera does it
-    marpy_for_inaturalist.csv     what Marpy and Pl@ntNet found for each photo
+    marpy_for_inaturalist.csv     what Marpy found for each photo
     HOW_TO_UPLOAD.txt             steps for the person who uploads
 
 iNaturalist's web uploader (https://www.inaturalist.org/observations/upload) reads the
@@ -26,7 +26,7 @@ from datetime import datetime
 
 CSV_NAME = 'marpy_for_inaturalist.csv'
 CSV_FIELDS = ['file', 'marpy_id', 'time', 'latitude', 'longitude', 'scientific_name',
-              'common_name', 'plantnet_score', 'plant_part', 'source', 'notes']
+              'common_name', 'score', 'plant_part', 'source', 'notes', 'kind']
 
 HOW_TO_UPLOAD = """\
 Uploading Marpy's observations to iNaturalist
@@ -35,13 +35,14 @@ Uploading Marpy's observations to iNaturalist
 1. Sign in to the team's iNaturalist account (run by an adult on the team).
 2. Open https://www.inaturalist.org/observations/upload
 3. Drag all the .jpg files from this zip onto the page. Each photo becomes one
-   observation card. If two photos show the same plant, drag one card onto the
+   observation card. If two photos show the same plant or animal, drag one card onto the
    other to combine them.
 4. iNaturalist fills in the date and place from the photo. {location_note}
 5. For the species, type the scientific name from the file name (or from
    marpy_for_inaturalist.csv). iNaturalist will also suggest names; if its
-   suggestion disagrees with Pl@ntNet's, look closer before choosing.
-6. If the plant was planted by people (a garden, a park flower bed, a pot), tick
+   suggestion disagrees with Marpy's, look closer before choosing.
+6. If the plant was planted by people (a garden, a park flower bed, a pot),
+   or the animal is a pet or lives in a zoo or on a farm, tick
    "Captive / cultivated".
 7. Click Submit.
 
@@ -167,10 +168,11 @@ def build_zip(rows, read_photo):
                 'longitude': '' if lon is None else lon,
                 'scientific_name': row.get('scientific_name', ''),
                 'common_name': row.get('common_name', ''),
-                'plantnet_score': row.get('score', ''),
+                'score': row.get('score', ''),
                 'plant_part': row.get('organ', ''),
                 'source': row.get('source', ''),
                 'notes': row.get('notes', ''),
+                'kind': row.get('kind') or 'plant',
             })
 
         zf.writestr(CSV_NAME, table.getvalue())
