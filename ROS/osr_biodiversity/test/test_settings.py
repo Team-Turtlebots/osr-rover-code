@@ -50,3 +50,12 @@ def test_parse_site_text_accepts_map_formats():
     assert parse_site_text(' 33.7490 -84.3880 ') == ('33.7490', '-84.3880')
     with pytest.raises(ValueError):
         parse_site_text('Atlanta')
+
+
+def test_auto_photo_is_off_at_first_and_remembered(tmp_path):
+    assert Settings(tmp_path).auto_photo_s == 0
+    Settings(tmp_path).set_auto_photo('30')
+    assert Settings(tmp_path).auto_photo_s == 30
+    for bad in ['1', '-5', '99999', 'abc', None]:
+        with pytest.raises(ValueError):
+            Settings(tmp_path).set_auto_photo(bad)

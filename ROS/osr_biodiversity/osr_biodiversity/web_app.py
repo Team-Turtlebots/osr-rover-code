@@ -11,6 +11,7 @@ from datetime import datetime
 from flask import Flask, Response, jsonify, request, send_file
 
 from . import inat_export
+from .auto_photos import WaitingPhotos
 from .inaturalist import Client, INatError, TOKEN_PAGE, clean_token, observation_url
 from .plantnet import ORGANS, PlantNetError
 from .settings import parse_site_text
@@ -41,7 +42,7 @@ def default_normalize_upload(data, max_side=2048, quality=90):
 def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
                stream_width=640, stream_fps=10.0, stream_quality=70,
                normalize_upload=default_normalize_upload, uploader=None,
-               make_client=Client):
+               make_client=Client, auto_capture=None, waiting_photos=None):
     """
     get_jpeg(max_width=None, quality=None) -> bytes or None
         Latest camera frame as JPEG; None if no frame has arrived yet.
@@ -58,7 +59,14 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
         an inaturalist.Uploader for automatic iNaturalist uploads. None hides
         the iNaturalist card. make_client(token) -> inaturalist.Client (tests
         pass a fake).
+    auto_capture
+        an auto_photos.AutoCapture. None hides the automatic photos card.
+    waiting_photos
+        the auto_photos.WaitingPhotos that also runs in the background, so the
+        Retry button and the background never send the same photo twice.
     """
+    if waiting_photos is None:
+        waiting_photos = WaitingPhotos(store, identifier)
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
 
@@ -112,7 +120,12 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
 
     @app.get('/snapshot.jpg')
     def snapshot():
-        jpeg = get_jpeg(max_width=stream_width, quality=stream_quality)
+        """Current picture. Small by default; ?full=1 gives the full-size photo,
+        which the marpy-web app uses. Nothing is saved on the rover."""
+        if request.args.get('full') == '1':
+            jpeg = get_jpeg()
+        else:
+            jpeg = get_jpeg(max_width=stream_width, quality=stream_quality)
         if not jpeg:
             return jsonify(error='No camera image yet.'), 503
         return Response(jpeg, mimetype='image/jpeg', headers={'Cache-Control': 'no-store'})
@@ -140,28 +153,21 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
 
     @app.post('/api/retry')
     def retry_pending():
-        pending = store.pending()
-        identified = 0
-        last_message = ''
-        for row in pending:
-            try:
-                jpeg = store.read_photo(row['photo'])
-            except (OSError, ValueError) as e:
-                store.update(row['id'], notes=f'photo missing: {e}')
-                continue
-            outcome = run_identification(row, jpeg)
-            last_message = outcome['message']
-            if outcome['observation']['status'] != 'pending':
-                identified += 1
-        still_pending = len(store.pending())
-        if not pending:
-            message = 'Nothing is waiting to be identified.'
-        elif still_pending:
-            message = f'Identified {identified} of {len(pending)}. {last_message}'
-        else:
-            message = f'Identified all {len(pending)} waiting photos.'
-        return jsonify(retried=len(pending), identified=identified,
-                       still_pending=still_pending, message=message)
+        """Identify waiting photos now. The rover also does this by itself."""
+        return jsonify(waiting_photos.identify_all(max_seconds=20))
+
+    @app.post('/api/auto')
+    def set_auto_photo():
+        """Take photos by itself every 'seconds' seconds; 0 turns it off."""
+        if auto_capture is None:
+            return jsonify(error='Automatic photos are not available.'), 404
+        try:
+            seconds = auto_capture.settings.set_auto_photo(request.form.get('seconds'))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        return jsonify(every_s=seconds, message=(
+            'Marpy now takes photos by itself, even without Wi-Fi and after a restart.'
+            if seconds else 'Automatic photos are off.'))
 
     @app.post('/api/delete')
     def delete_observation():
@@ -300,11 +306,19 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
     @app.get('/api/observations')
     def observations():
         try:
-            limit = max(0, min(int(request.args.get('limit', 20)), 500))
+            limit = max(0, min(int(request.args.get('limit', 20)), 5000))
         except ValueError:
             limit = 20
-        rows = store.recent(limit)
+        source = request.args.get('source')      # marpy-web asks for source=auto
+        if source:
+            rows = [r for r in reversed(store.all()) if r['source'] == source][:limit]
+        else:
+            rows = store.recent(limit)
         for row in rows:
+            try:       # seconds since 1970: the same whatever time zone the rover is set to
+                row['taken_unix'] = datetime.fromisoformat(row['time']).timestamp()
+            except ValueError:
+                row['taken_unix'] = None
             row['inat_url'] = observation_url(row['inat_id']) if row.get('inat_id') else ''
         return jsonify(observations=rows)
 
@@ -320,6 +334,8 @@ def create_app(get_jpeg, store, identifier=None, get_status=None, settings=None,
         if uploader is not None:
             info['inat'] = dict(uploader.sign_in.status(), waiting=len(uploader.waiting()),
                                 last_message=uploader.last_message)
+        if auto_capture is not None:
+            info['auto'] = auto_capture.status()
         if get_status:
             info.update(get_status())
         return jsonify(info)
@@ -399,7 +415,7 @@ button:focus-visible, .button:focus-visible { outline:3px solid var(--accent); o
 .check { font-size:14px; padding:7px 11px; }
 .check[aria-pressed="true"] { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
 #recent li .buttons { display:flex; flex-direction:column; gap:6px; }
-input[type=text] { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--line);
+input[type=text], select { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--line);
                    background:var(--bg); color:var(--fg); width:100%; }
 #siteNow.unset { color:var(--warn); }
 .note { font-size:13px; color:var(--warn); }
@@ -441,6 +457,20 @@ a { color:var(--accent); }
   </section>
 
   <section class="card" id="result" hidden></section>
+
+  <section class="card" id="autoCard" hidden>
+    <div class="row"><h2>Take photos by itself</h2><span id="autoNow" class="muted"></span></div>
+    <span class="muted">Works with no Wi-Fi. Photos are saved on the rover and identified when it
+      has internet again. Stays on after a restart.</span>
+    <select id="autoEvery" aria-label="How often to take a photo">
+      <option value="0">Off</option>
+      <option value="10">Every 10 seconds</option>
+      <option value="30">Every 30 seconds</option>
+      <option value="60">Every minute</option>
+      <option value="300">Every 5 minutes</option>
+    </select>
+    <span id="autoMsg" class="muted" role="status"></span>
+  </section>
 
   <section class="card" id="siteCard" hidden>
     <div class="row"><h2>Where is the rover?</h2><span id="siteNow" class="muted"></span></div>
@@ -491,6 +521,7 @@ a { color:var(--accent); }
       Only checked observations go to iNaturalist.</span>
     <button type="button" id="inat" class="primary">Download for iNaturalist</button>
     <ul id="recent"><li class="muted" style="display:block">No observations yet. Point the camera at a plant and tap Identify.</li></ul>
+    <button type="button" id="more" hidden>Show more</button>
   </section>
 </main>
 <script>
@@ -626,6 +657,15 @@ $('inatSignout').addEventListener('click', async () => {
   finally { loadStatus(); }
 });
 
+$('autoEvery').addEventListener('change', async () => {
+  const fd = new FormData(); fd.append('seconds', $('autoEvery').value);
+  try { $('autoMsg').textContent = (await post('/api/auto', fd)).message; }
+  catch (err) { $('autoMsg').textContent = err.message; }
+  finally { $('autoEvery').blur(); loadStatus(); }
+});
+
+$('more').addEventListener('click', () => { shown += 30; loadRecent(); });
+
 $('siteForm').addEventListener('submit', async e => {
   e.preventDefault();
   const fd = new FormData(); fd.append('text', $('siteText').value);
@@ -651,9 +691,11 @@ $('inat').addEventListener('click', async () => {
   window.location.href = '/inaturalist.zip';
 });
 
+let shown = 15;
 async function loadRecent() {
   try {
-    const j = await (await fetch('/api/observations?limit=15')).json();
+    const j = await (await fetch('/api/observations?limit=' + shown)).json();
+    $('more').hidden = j.observations.length < shown;
     if (!j.observations.length) {
       $('recent').innerHTML = '<li class="muted" style="display:block">No observations yet. Point the camera at a plant and tap Identify.</li>';
       return;
@@ -689,6 +731,13 @@ async function loadStatus() {
       $('siteNow').textContent = s.site ? s.site.latitude + ', ' + s.site.longitude : 'Not set';
       $('siteNow').className = s.site ? 'muted' : 'unset';
       $('siteClear').hidden = !s.site;
+    }
+    if (s.auto) {
+      $('autoCard').hidden = false;
+      const every = $('autoEvery'), value = String(s.auto.every_s);
+      if (![...every.options].some(o => o.value === value)) every.add(new Option('Every ' + value + ' seconds', value));
+      if (document.activeElement !== every) every.value = value;     // not while someone is choosing
+      $('autoNow').textContent = s.auto.message || (s.auto.every_s ? 'On' : 'Off');
     }
     if (s.inat) {
       $('inatCard').hidden = false;

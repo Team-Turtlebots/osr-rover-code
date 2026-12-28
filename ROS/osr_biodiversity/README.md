@@ -9,6 +9,9 @@ This package turns the rover's camera into a field station you use from a phone:
 - **Observation log**: every photo is saved on the rover with a row in `observations.csv`
   (time, species, confidence, plant part, reviewed yes/no)
 
+- **Works by itself**: takes a photo every so often with no Wi-Fi and nobody tapping, then
+  identifies the photos once it has internet
+
 It does not drive the rover. Driving stays on the controller.
 
 ## Pick a camera
@@ -56,8 +59,8 @@ nano ~/.config/osr_biodiversity/plantnet_key      # paste the key, save
 chmod 600 ~/.config/osr_biodiversity/plantnet_key
 ```
 
-Without a key everything still works, but photos are saved as **pending**. Tap
-**Retry waiting** after adding the key.
+Without a key everything still works, but photos are saved as **pending**. After adding the
+key, restart the rover's page (or the rover) and the waiting photos are identified by themselves.
 
 ## Run it
 
@@ -108,6 +111,28 @@ restart the launch after swapping webcams. Other USB settings: `image_width` (`1
 Identify needs internet (Pl@ntNet runs online). In the field, the Pi joins the phone's
 hotspot, and the hotspot provides the internet.
 
+## Photos by itself, without Wi-Fi
+
+1. Before you go out, while your phone can still reach the page, find **Take photos by itself**
+   and choose how often (every 10 seconds to every 5 minutes). Set the location too. Both are
+   remembered after a restart, so from then on the rover starts taking photos whenever it's on.
+2. In the field, no Wi-Fi, phone or internet is needed. Each photo is saved on the rover's
+   memory card as **pending**.
+3. Back on a network with internet, the rover identifies the waiting photos by itself. It tries
+   about once a minute. If Pl@ntNet's daily limit runs out, it goes on by itself later.
+4. A person still checks each one. Tap **Show more** under Recent observations to see older ones.
+5. Choose **Off** when you're done, or it keeps taking photos of the workbench.
+
+Good to know:
+- It doesn't drive. Someone drives with the controller, or parks the rover by the plants.
+  Photos taken while moving can be blurry, so stop now and then for longer than the photo time.
+- **Dates:** without internet, a Pi can't look up the time. If it is switched on in the field,
+  its clock can be wrong, and so are the photo dates. Switch it on where it has internet and
+  leave it on, or fit a clock battery to the Pi 5 (Raspberry Pi sells an "RTC battery").
+- It photographs whatever is in front of it, people too, and the photos are sent to Pl@ntNet to
+  be identified. Point it at plants, and delete photos with people in them.
+- It stops at 1 GB left on the memory card, and the page says so.
+
 ## Using the page
 
 | Control | What it does |
@@ -117,7 +142,8 @@ hotspot, and the hotspot provides the internet.
 | **Identify from rover** | Saves the current full-resolution camera frame and identifies it |
 | **Use phone photo** | Opens the phone camera; the photo is saved on the rover and identified |
 | **Save photo to phone** | Downloads the observation photo |
-| **Retry waiting** | Identifies photos saved while offline or without a key |
+| **Take photos by itself** | Takes a photo every so often, with or without Wi-Fi (see above) |
+| **Retry waiting** | Identifies waiting photos now. The rover also does this by itself about once a minute |
 | **Delete** | Removes an observation from the list and the CSV, after asking. The photo isn't destroyed: it moves to `~/bio_data/deleted/` |
 | **Download CSV** | The whole observation log |
 | **Where is the rover?** | Paste today's location (latitude, longitude) from a map app. Marpy has no GPS yet, so new photos get this location. Remembered after a restart |
@@ -129,6 +155,17 @@ hotspot, and the hotspot provides the internet.
 Hold the camera still and 10-30 cm from the plant. Stop the rover before taking an
 Identify photo so the picture isn't blurry. (The C920x also needs a moment to autofocus. The
 OV5647 has fixed focus, so plants very close to it can look soft.)
+
+## Using it with the marpy-web app
+
+marpy-web runs on a computer on the same network and takes its photos and location from this
+page. In marpy-web's `.env`, set `ROVER_URL=http://TurtleBots.local:8000` (or the Pi's IP).
+It reads `/snapshot.jpg?full=1` (the full-size picture) and `/api/status` (the location).
+Photos taken from marpy-web are kept in marpy-web only, not in this page's log.
+Photos the rover took by itself are copied to marpy-web automatically whenever both are on the
+same network and marpy-web is running. They stay on the rover too. Send each one to iNaturalist
+from only one place, marpy-web or this page, so it isn't posted twice. To run both on
+the Pi, set `PORT=8001` in marpy-web's `.env`, since this page already uses 8000.
 
 ## Sharing on iNaturalist
 
@@ -246,7 +283,7 @@ python3-requests python3-opencv`.
 | `framerate` type error at launch | Pass a decimal: `framerate:=10.0`, not `10`. |
 | `cv2` import fails mentioning numpy | The venv has its own numpy that doesn't match the system OpenCV. In the venv: `python3 -m pip uninstall numpy`. |
 | "Pl@ntNet rejected the API key" | Check the key file has only the key, no spaces or quotes. |
-| "Couldn't reach Pl@ntNet" | No internet. Photos stay pending; tap **Retry waiting** later. |
+| "Couldn't reach Pl@ntNet" | No internet. Photos stay pending and are tried again by themselves. |
 | "iNaturalist sign-in code has expired" | Codes last 24 hours. Get a new one from inaturalist.org/users/api_token. |
 | Note "iNaturalist refused it" on an observation | Read the note, fix the problem, then tap **Checked ✓** twice (uncheck, check) to try again. |
 | Phone can't open `TurtleBots.local` | Some Android phones and school networks don't support `.local`. Use the IP. |
