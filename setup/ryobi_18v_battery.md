@@ -42,25 +42,23 @@ By default the rover code sends open-loop **duty** commands to the Roboclaws (`d
 | 5S ONE+, full (21V) | **7** | 60% | ~12.6V |
 | 5S ONE+, nominal (18V) | **7** | 60% | ~10.8V |
 
-On the Raspberry Pi, open the Roboclaw override file you created during [rpi setup](rpi.md):
+On the Raspberry Pi, open the Roboclaw parameter file:
 
 ```commandline
 cd ~/osr_ws/src/osr-rover-code/ROS/osr_bringup/config
-nano roboclaw_params_mod.yaml
+nano roboclaw_params.yaml
 ```
 
-Add these lines:
+Change the `velocity_qpps_to_duty_factor` line to:
 
 ```yaml
-roboclaw_wrapper:
-  ros__parameters:
-    velocity_qpps_to_duty_factor: 7  # default 8; lowered for a 5S (18V) battery
+    velocity_qpps_to_duty_factor: 7  # was 8; lowered for a 5S (18V) battery
 ```
 
 The factor must be an integer. This keeps the motors near their 12V rating and keeps commanded speeds close to actual speeds.
 
 > [!NOTE]
-> Leave `roboclaw_params.yaml` itself unchanged. [osr_launch.py](../ROS/osr_bringup/launch/osr_launch.py) loads `roboclaw_params_mod.yaml` after it, so your value wins, and code updates don't overwrite it. When the rover starts, check that the `Parameter overrides:` line in the terminal lists `roboclaw_params_mod.yaml`.
+> Make this change in `roboclaw_params.yaml` itself. [osr_launch.py](../ROS/osr_bringup/launch/osr_launch.py) loads only that file. It doesn't read `roboclaw_params_mod.yaml`.
 
 > [!TIP]
 > **TurtleBots rover:** our rover runs [osr_mod_launch.py](../ROS/osr_bringup/launch/osr_mod_launch.py), which already sets `velocity_qpps_to_duty_factor: 7` for the `roboclaw_wrapper` node, so leave `roboclaw_params.yaml` at `8`. A value set in the launch file overrides the one in the YAML file, and keeping it in our own launch file avoids clashes with the daily upstream merge.
@@ -72,7 +70,7 @@ cd ~/osr_ws
 python3 -m colcon build --symlink-install
 ```
 
-**Alternative:** set `duty_mode: false` in the same `roboclaw_wrapper` section to use the Roboclaws' closed-loop velocity control instead. It only applies the duty each speed needs, whatever the battery voltage. It depends on well-tuned velocity PID values on every Roboclaw, though.
+**Alternative:** set `duty_mode: false` in the same file to use the Roboclaws' closed-loop velocity control instead. It only applies the duty each speed needs, whatever the battery voltage. It depends on well-tuned velocity PID values on every Roboclaw, though.
 
 ## 3. First power-up checklist
 
@@ -105,4 +103,4 @@ python3 -m colcon build --symlink-install
 
 ## Going back to a 4S LiPo
 
-Undo both changes: set Max Main Battery back to 18.5V and Min Main Battery to 11.5V on all three Roboclaws, and remove the `velocity_qpps_to_duty_factor` line from `roboclaw_params_mod.yaml` so the default of `8` applies again.
+Undo both changes: set Max Main Battery back to 18.5V and Min Main Battery to 11.5V on all three Roboclaws, and set `velocity_qpps_to_duty_factor` back to `8`.

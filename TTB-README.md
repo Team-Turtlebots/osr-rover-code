@@ -323,8 +323,9 @@ rover. (To have the service start it too, see "Start it with the rover" in the
 > The [Raspberry Pi setup guide](setup/rpi.md) now installs it for you.
 
 > [!NOTE]
-> **Rover-specific settings** go in the `_mod` files: `ROS/osr_bringup/config/*_mod.yaml` and
-> `ROS/osr_bringup/launch/osr_mod_launch.py`. Don't change the default files. Our repo copies
+> **Rover-specific settings** (servo centers, joystick buttons, speeds) go in one file:
+> `ROS/osr_bringup/launch/osr_mod_launch.py`. Don't use `_mod.yaml` files, even if a setup guide
+> mentions them: our rover doesn't read them. Don't change the default files either. Our repo copies
 > NASA-JPL's updates every day, and changes to their files can clash with those updates.
 
 ---

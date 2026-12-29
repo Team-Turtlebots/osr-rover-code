@@ -50,16 +50,13 @@ Command flow:
 
 ## Per-rover customization
 
-Per-rover values go in `osr_bringup/config/{osr,roboclaw,pca9685}_params_mod.yaml`, never in the default files, so upstream merges stay clean. These files are gitignored; `setup/rpi.md` and the Dockerfile create them empty. `osr_launch.py` adds every existing mod file to every node's parameters, after the defaults and after the values written in the launch file, so the mod values win. Sections are keyed by node name, so a mod file can override any node: `servo_wrapper` for `centered_pulse_widths`, `teleop_twist_joy` and `joy` for the gamepad, `roboclaw_wrapper` for the Ryobi `velocity_qpps_to_duty_factor` (see `setup/ryobi_18v_battery.md`).
+Marpy's own values go in `osr_bringup/launch/osr_mod_launch.py`, which is tracked in git and is what the Pi's startup service runs. It loads the default YAML files from `osr_bringup/config/` and then sets our values inline, so ours win: Roboclaw `device` and `velocity_qpps_to_duty_factor` (7 for the Ryobi 18V battery, see `setup/ryobi_18v_battery.md`), corner servo `centered_pulse_widths`, and the joystick buttons, axes and scales. Don't put Marpy's values in the default YAML files or in `osr_launch.py`, so upstream merges stay clean.
 
-- The launch file looks for mod files next to the real path of the installed `osr_params.yaml`. With `--symlink-install` that is the source `config/` folder, so new or edited mod files work without a rebuild.
-- Empty or comment-only mod files are skipped. A section with an empty `ros__parameters` stops the launch on purpose: rcl rejects such a file, and since every node gets every mod file, all nodes would crash-loop.
-- The launch prints `Parameter overrides: <files>` at startup. Check that line to confirm which overrides loaded.
-- To test the launch without hardware, run it in the `osr-rover-sim` image and read values with `ros2 param get --no-daemon`. `roboclaw_wrapper`, `pca9685_interface` and `ina260` crash and respawn without hardware; that's expected.
+Don't use `*_mod.yaml` files. The upstream setup docs, `setup/rpi.md` and the Dockerfile create them, but no launch file loads them, so values in them are silently ignored.
 
 ## Workflow rules
 
-- Make every change in a git worktree on its own branch, never directly on `master`. Worktrees go in `.claude/worktrees/`, which is listed in `.git/info/exclude`.
+- Make every change in a git worktree on its own branch, never directly on `master`. Worktrees go in `.worktree/` at the repo root, which is gitignored.
 - Merging into the fork's `master` needs at least one review by someone else. Open a PR against `Team-Turtlebots/osr-rover-code` `master` and don't merge it yourself.
 - A PR against upstream (`nasa-jpl/osr-rover-code`) needs the team coaches' review and approval before it is opened.
 - When this repo is opened from Windows through `\\wsl.localhost`, Windows git can't write `.git/index`. Run git inside Ubuntu (`wsl.exe -d Ubuntu -- bash -lc 'cd ~/osr-rover-code && git ...'`).
