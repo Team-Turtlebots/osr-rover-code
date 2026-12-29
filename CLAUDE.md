@@ -50,4 +50,13 @@ Command flow:
 
 ## Per-rover customization
 
-The setup docs say to put per-rover changes in `osr_bringup/config/*_mod.yaml` (gitignored; the Dockerfile and `setup/rpi.md` create them empty) and in `osr_bringup/launch/osr_mod_launch.py`, not in the default files, so upstream merges stay clean. The stock `osr_launch.py` loads only the base YAML files, not the `_mod.yaml` files. Corner servo center pulse widths (`centered_pulse_widths`) and joystick axis mappings and scales are set inline in the launch file. If the rover uses a Ryobi 18V battery instead of a 4S LiPo, `roboclaw_params.yaml` and the Roboclaw settings must be changed first (see `setup/ryobi_18v_battery.md`).
+Marpy's own values go in `osr_bringup/launch/osr_mod_launch.py`, which is tracked in git and is what the Pi's startup service runs. It loads the default YAML files from `osr_bringup/config/` and then sets our values inline, so ours win: Roboclaw `device` and `velocity_qpps_to_duty_factor` (7 for the Ryobi 18V battery, see `setup/ryobi_18v_battery.md`), corner servo `centered_pulse_widths`, and the joystick buttons, axes and scales. Don't put Marpy's values in the default YAML files or in `osr_launch.py`, so upstream merges stay clean.
+
+Don't use `*_mod.yaml` files. The upstream setup docs, `setup/rpi.md` and the Dockerfile create them, but no launch file loads them, so values in them are silently ignored.
+
+## Workflow rules
+
+- Make every change in a git worktree on its own branch, never directly on `master`. Worktrees go in `.worktree/` at the repo root, which is gitignored.
+- Merging into the fork's `master` needs at least one review by someone else. Open a PR against `Team-Turtlebots/osr-rover-code` `master` and don't merge it yourself.
+- A PR against upstream (`nasa-jpl/osr-rover-code`) needs the team coaches' review and approval before it is opened.
+- When this repo is opened from Windows through `\\wsl.localhost`, Windows git can't write `.git/index`. Run git inside Ubuntu (`wsl.exe -d Ubuntu -- bash -lc 'cd ~/osr-rover-code && git ...'`).
