@@ -62,6 +62,9 @@ The factor must be an integer. This keeps the motors near their 12V rating and k
 > [!NOTE]
 > Leave `roboclaw_params.yaml` itself unchanged. [osr_launch.py](../ROS/osr_bringup/launch/osr_launch.py) loads `roboclaw_params_mod.yaml` after it, so your value wins, and code updates don't overwrite it. When the rover starts, check that the `Parameter overrides:` line in the terminal lists `roboclaw_params_mod.yaml`.
 
+> [!TIP]
+> **TurtleBots rover:** our rover runs [osr_mod_launch.py](../ROS/osr_bringup/launch/osr_mod_launch.py), which already sets `velocity_qpps_to_duty_factor: 7` for the `roboclaw_wrapper` node, so leave `roboclaw_params.yaml` at `8`. A value set in the launch file overrides the one in the YAML file, and keeping it in our own launch file avoids clashes with the daily upstream merge.
+
 If you built the workspace with `colcon build --symlink-install` as in [rpi setup](rpi.md), the change takes effect the next time you launch the rover. Otherwise, rebuild first:
 
 ```commandline
